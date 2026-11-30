@@ -46,10 +46,13 @@ export interface AccountDataExport {
     }[];
   } | null;
   readonly startggLinks: readonly {
-    readonly startggUserId: string;
+    readonly startggUserId: string | null;
+    readonly startggSlug: string | null;
+    readonly startggGamertag: string | null;
     readonly status: string;
     readonly verifiedVia: string | null;
     readonly createdAt: string;
+    readonly reviewedAt: string | null;
   }[];
 }
 
@@ -123,9 +126,12 @@ export async function exportAccountData(
   const startggLinks = await database
     .select({
       startggUserId: schema.startggLinks.startggUserId,
+      startggSlug: schema.startggLinks.startggSlug,
+      startggGamertag: schema.startggLinks.startggGamertag,
       status: schema.startggLinks.status,
       verifiedVia: schema.startggLinks.verifiedVia,
       createdAt: schema.startggLinks.createdAt,
+      reviewedAt: schema.startggLinks.reviewedAt,
     })
     .from(schema.startggLinks)
     .where(eq(schema.startggLinks.userId, userId))
@@ -176,6 +182,7 @@ export async function exportAccountData(
     startggLinks: startggLinks.map((link) => ({
       ...link,
       createdAt: link.createdAt.toISOString(),
+      reviewedAt: link.reviewedAt?.toISOString() ?? null,
     })),
   };
 }

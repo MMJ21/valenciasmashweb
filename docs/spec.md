@@ -10,7 +10,7 @@ Versión: 0.2 | Estado: implementación parcial; requisitos revisados el 24 nov 
 ## 1. Visión y alcance
 Web de la comunidad ValenciaSmash (Smash Ultimate, torneos en start.gg) con: landing, cuentas y fichas de jugador, importación de torneos, leaderboard semestral y "point matches" (apuestas con puntos virtuales).
 
-**Fuera de alcance:** pagos o dinero real, importación automática (cron), matchmaking en tiempo real, app móvil nativa, otros juegos.
+**Fuera de alcance:** pagos o dinero real, importación automática (cron), matchmaking en tiempo real, app móvil nativa, otros juegos y eventos de Smash por equipos. El soporte de eventos de equipo (por ejemplo, doubles) queda para una fase futura.
 
 ## 2. Glosario
 - **Semestre:** S1 = 1 ene a 30 jun, S2 = 1 jul a 31 dic. Se deriva de la fecha (zona `Europe/Madrid`). No hay tabla de semestres.
@@ -66,9 +66,11 @@ rateLimit        (key PK, count, last_request)
 players          (id, user_id NULL UNIQUE, startgg_player_id UNIQUE NULL, startgg_slug,
                   gamertag, first_name, last_name, twitter, twitch, avatar_url, bio, created_at)
 player_characters(player_id, character_id, is_main)          -- PK compuesta; máximo 2 en v1
-startgg_links    (id, user_id, startgg_user_id, status: pending|verified|rejected, verified_via: oauth|admin, created_at)
+startgg_links    (id, user_id, startgg_user_id NULL, startgg_slug NULL, startgg_gamertag NULL,
+                  status: pending|verified|rejected|unlinked|superseded,
+                  verified_via: oauth|admin, reviewed_by NULL, reviewed_at NULL, created_at)
 tournaments      (id, startgg_id UNIQUE, name, slug, start_at, city, is_online,
-                  state: upcoming|ongoing|completed, num_attendees, url, imported_at)
+                  state: importing|upcoming|ongoing|completed, num_attendees, url, imported_at, active_import_id NULL)
 events           (id, startgg_id UNIQUE, tournament_id, name, videogame_id, num_entrants)
 standings        (event_id, player_id, placement)             -- PK compuesta
 sets             (id, startgg_id UNIQUE, event_id, round_text, player1_id, player2_id,
@@ -95,7 +97,7 @@ app_config       (key PK, value jsonb)
 ### 6.1 Landing
 - **REQ-100** Muestra los próximos torneos (`state = upcoming`, fecha futura, Valencia o `is_online` según filtro) ordenados por fecha.
 - **REQ-101** Muestra los resultados del último torneo `completed`: nombre, fecha, top 8 de cada evento y enlace a start.gg.
-- **REQ-102** Muestra un resumen del top 5 del leaderboard del semestre en curso.
+- **REQ-102** Muestra un resumen del top 5 del leaderboard del semestre en curso; se implementa en la Fase 3 junto con el cálculo del ranking.
 - **REQ-103** La landing usa la identidad visual de ValenciaSmash: tema oscuro con acentos ámbar y azul, logo proporcionado por la comunidad e interfaz responsive.
 - **REQ-104** El bloque del ranking actual muestra puesto, jugador, variación, e icono del personaje principal para los cinco primeros.
 - **AC-100** Dado un torneo futuro importado, aparece en la landing sin intervención adicional.
@@ -124,10 +126,10 @@ app_config       (key PK, value jsonb)
 
 ### 6.3 Vinculación con start.gg
 - **REQ-210** Método principal: OAuth2 de start.gg (scope `user.identity`). Tras el callback se consulta `currentUser { id slug player { id gamerTag } }`.
-- **REQ-211** Si existe un `player` con ese `startgg_player_id` sin `user`, se fusiona con el jugador del usuario y se reclama su historial. Si ya pertenece a otro usuario, se rechaza con error.
+- **REQ-211** Si existe un `player` con ese `startgg_player_id` sin `user`, se fusiona con el jugador del usuario y se reclama su historial. Si pertenece a otro usuario con un vínculo `verified`, se rechaza. Un vínculo `unlinked` libera la identidad externa para que otra cuenta pueda vincularla; el historial que quedó en el jugador anterior no se transfiere.
 - **REQ-212** El token de usuario NO se persiste.
 - **REQ-213** Respaldo: el usuario introduce su slug, el vínculo queda `pending` y un admin lo aprueba o rechaza.
-- **REQ-214** El usuario PUEDE desvincular; el historial permanece en el jugador.
+- **REQ-214** El usuario PUEDE desvincular. Se conserva el historial en el jugador anterior y se libera el ID externo para que otra cuenta pueda vincularlo. Una asociación histórica independiente de la cuenta conserva el jugador canónico incluso si se elimina la cuenta propietaria; las importaciones y reimportaciones del ID siguen asociadas a ese jugador y no reasignan ni reclaman automáticamente su historial.
 - **AC-210** Un vínculo `verified` por OAuth queda activo sin intervención de admin.
 - **AC-211** Dos usuarios no pueden verificar el mismo `startgg_player_id`.
 - **Riesgo abierto:** confirmar scopes y campos reales de start.gg con una prueba temprana (spike T-2.0).
@@ -135,13 +137,14 @@ app_config       (key PK, value jsonb)
 ### 6.4 Importación de torneos (solo manual)
 - **REQ-300** Solo `importer` y `admin` acceden a `/admin/import`. NO existen jobs programados.
 - **REQ-301** Flujo: pegar URL o slug, luego previsualización (nombre, fecha, ciudad, eventos de Smash Ultimate `videogameId = 1386`, participantes), luego confirmar e importar.
-- **REQ-302** Solo se importan eventos de Smash Ultimate. Los demás se ignoran y se informa.
-- **REQ-303** La importación DEBE ser idempotente: upsert por `startgg_id` y reimportar no duplica datos.
+- **REQ-302** Solo se importan eventos individuales de Smash Ultimate. Los demás juegos se ignoran y se informa; los eventos de equipo quedan fuera de v1 y se resolverán en una fase futura.
+- **REQ-303** La importación DEBE ser idempotente: los reintentos reemplazan la página preparada correspondiente y la publicación deduplica sets por `startgg_id`; reimportar no duplica resultados.
 - **REQ-304** La importación DEBE ejecutarse por lotes (torneo, eventos, standings paginados, sets paginados) con endpoints por paso y progreso visible en el cliente, para respetar los límites de CPU y subrequests de Workers.
 - **REQ-305** El cliente de start.gg DEBE respetar el límite de 80 peticiones por 60 s, con *throttling* y reintento con *backoff* ante 429.
 - **REQ-306** Se admiten torneos futuros (`upcoming`, sin sets) y se pueden reimportar con un botón "actualizar" al finalizar.
 - **REQ-307** Cada acción queda registrada en `import_log` (quién, qué, cuándo, resultado).
 - **REQ-308** Los jugadores nuevos se crean como fantasmas. Si el `startgg_player_id` ya existe, se reutiliza.
+- **Caso desconocido pospuesto:** no se encontraron entrants individuales sin `player.id` en los spikes realizados. Si aparece uno, el lote actualmente responde `422`; investigar entonces los campos de identidad disponibles y resolver la creación/reutilización idempotente del fantasma. No confundir este caso con los eventos de equipo, ya pospuestos.
 - **REQ-309** Tras importar un torneo completado se invalida la caché del leaderboard del semestre afectado.
 - **REQ-310** Se DEBERÍA permitir borrar un torneo importado por error (solo `admin`), con recálculo.
 - **AC-300** Reimportar el mismo torneo dos veces deja el mismo número de filas.
@@ -287,8 +290,8 @@ Cada tarea se cierra cuando sus AC pasan.
 |---|---|---|
 | **0. Fundaciones** | T-0.1 Repo, TS estricto, lint, CI. T-0.2 Next.js + OpenNext en Cloudflare (hello world desplegado). T-0.3 Neon + Drizzle + migración inicial. T-0.4 `lib/season` con tests | NFR-001..004, REQ-011 |
 | **1. Auth y fichas** | T-1.1 Better Auth (username/correo/contraseña), verificación con Resend y roles. T-1.2 Ficha editable. T-1.3 Foto a R2. T-1.4 Perfil público | REQ-001, 002, 200..206 |
-| **2. start.gg** | **T-2.0 Spike OAuth/API real (scopes, campos)**. T-2.1 Cliente GraphQL con throttling. T-2.2 Previsualización. T-2.3 Importación por lotes e idempotente. T-2.4 Panel y auditoría. T-2.5 OAuth y vinculación (+ respaldo admin). T-2.6 Landing | REQ-100..102, 210..214, 300..310 |
-| **3. Ranking** | T-3.1 Interfaz y Elo con tests de vectores. T-3.2 Snapshots y recálculo. T-3.3 UI del leaderboard | REQ-400..406 |
+| **2. start.gg** | **T-2.0 Spike OAuth/API real (scopes, campos)**. T-2.1 Cliente GraphQL con throttling. T-2.2 Previsualización. T-2.3 Importación por lotes e idempotente. T-2.4 Panel y auditoría. T-2.5 OAuth y vinculación (+ respaldo admin). T-2.6 Landing: próximos torneos y resultados del último torneo | REQ-100..101, 210..214, 300..310 |
+| **3. Ranking** | T-3.1 Interfaz y Elo con tests de vectores. T-3.2 Snapshots y recálculo. T-3.3 UI del leaderboard y top 5 de la landing | REQ-102, 400..406 |
 | **4. Point matches** | T-4.1 Máquina de estados y reglas puras. T-4.2 Planeados y límite diario. T-4.3 Reporte y confirmación. T-4.4 Disputas admin. T-4.5 Cola de matchmaking. T-4.6 Tres leaderboards y títulos | REQ-500..544 |
 | **5. Cierre** | T-5.1 Panel admin y configuración. T-5.2 RGPD y textos legales. T-5.3 SEO, Sentry, UptimeRobot. T-5.4 E2E de los flujos críticos | NFR-005, 006, SEC-* |
 | **6. PWA** | T-6.1 Manifest, iconos y aviso de instalación. T-6.2 Service worker y página offline. T-6.3 Web Push (VAPID, suscripciones, preferencias). T-6.4 Notificaciones en casos de uso de point matches. T-6.5 API `/api/v1` y OpenAPI | REQ-600..622, NFR-007 |
@@ -298,7 +301,7 @@ Cada tarea se cierra cuando sus AC pasan.
 - **Fase 1 implementada parcialmente:** landing con logo/paleta; Better Auth con username, contraseña, verificación y recuperación por email; adaptador Resend en producción y enlaces por consola en desarrollo; alta con rol `user` y promoción manual del admin inicial; aceptación de edad/términos; ficha editable y pública, redes sociales, borrado/anonimización y selector principal/secundario; catálogo estático de 86 entradas. La subida, recodificación con Images y almacenamiento en R2 de fotos se verificaron manualmente en producción; no hay una prueba E2E automatizada de esos bindings.
 - El catálogo muestra un icono del primer color disponible por personaje. Se mantienen los iconos de variantes originales en `public/Stock Icons/`; los 86 iconos de ficha están normalizados en `public/characters/`.
 - La migración `0003` elimina `players.display_name`; la ficha usa `first_name` y `last_name`.
-- La landing muestra un top 5 provisional mantenido en `modules/ranking/domain/current-ranking.ts` con los datos proporcionados por la comunidad (MVL/Diddy Kong, Nub/Joker, Samu/Roy, Sir William/Palutena y Raptor/Meta Knight, con sus variaciones). Aún no se calcula desde `ratings_snapshot`; eso corresponde a la Fase 3.
+- El cálculo del ranking y el top 5 de la landing se posponen a la Fase 3 (REQ-102, REQ-400..406); la landing no muestra el top 5 provisional mientras tanto.
 - **Despliegue verificado:** registro, verificación por correo a otro destinatario, inicio de sesión, edición/guardado de ficha y baja de cuenta se probaron con Neon y Resend en el Worker real. PBKDF2 con 100 000 iteraciones funciona en el runtime desplegado; sigue pendiente medir el tiempo de CPU.
 - **Pendiente:** aplicar las migraciones `0002` y `0003` en Neon, datos reales de torneos, cálculo persistente del ranking, medir la CPU del Worker y revisión humana/legal de la política de privacidad y los términos. La exportación JSON está implementada; la política publicada es un borrador con campos pendientes. El remitente de Resend `send.valenciasmash.com` está verificado y probado; no abrir el registro al público hasta completar los datos del responsable y revisar los textos.
 - **Despliegue continuo:** el workflow CD de GitHub Actions compara el SHA con la punta de `master` antes de migrar y antes de desplegar; después de migrar, un SHA obsoleto omite el deploy. El workflow aplica migraciones Neon, despliega el Worker y comprueba el healthcheck tras aprobación del entorno protegido `production` (ADR-0017 y ADR-0019). Pendiente crear el entorno, configurar reviewers y secretos, y validar la primera ejecución.

@@ -1,0 +1,1 @@
+ALTER TABLE "tournaments" ADD COLUMN "active_import_id" uuid;

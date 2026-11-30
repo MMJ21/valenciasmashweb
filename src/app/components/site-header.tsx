@@ -15,6 +15,7 @@ export function SiteHeader(): React.JSX.Element {
 
         <nav aria-label="Navegación principal" className="primary-nav">
           <Link href="/#torneos">Torneos</Link>
+          <Link href="/#resultados">Resultados</Link>
           <Link href="/#ranking">Ranking</Link>
           <Link href="/#comunidad">Comunidad</Link>
         </nav>

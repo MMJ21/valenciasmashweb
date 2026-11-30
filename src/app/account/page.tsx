@@ -1,7 +1,9 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import { ProfileForm } from "@/app/components/players/profile-form";
 import { DeleteAccountForm } from "@/app/components/auth/delete-account-form";
+import { StartggLinkCard } from "@/app/components/players/startgg-link-card";
 import { getAuth } from "@/modules/auth";
 import { getOwnPlayerProfile, isAccountDeletionPending } from "@/modules/players";
 
@@ -46,9 +48,15 @@ export default async function AccountPage(): Promise<React.JSX.Element> {
       <h1>Tu ficha de jugador</h1>
       <p className="auth-description">Elige cómo quieres aparecer en la comunidad.</p>
       <ProfileForm initialProfile={profile} />
+      <StartggLinkCard />
       <a className="button button-secondary" href="/api/account/export">
         Descargar mis datos (JSON)
       </a>
+      {session.user.role === "admin" ? (
+        <p className="admin-account-shortcut">
+          <Link href="/admin/startgg-links">Revisar solicitudes de vinculación start.gg</Link>
+        </p>
+      ) : null}
       <section aria-labelledby="delete-account-title" className="account-danger-zone">
         <h2 id="delete-account-title">Eliminar cuenta</h2>
         <p>Tu ficha se anonimizará y el historial competitivo se conservará.</p>
