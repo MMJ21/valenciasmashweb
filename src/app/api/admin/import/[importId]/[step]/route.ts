@@ -81,6 +81,7 @@ export async function POST(
         ? 404
         : message.includes("ya no está en curso") ||
             message.includes("sustituida") ||
+            message.includes("obsoleta") ||
             message.includes("páginas sin importar")
           ? 409
           : message.includes("número de página")

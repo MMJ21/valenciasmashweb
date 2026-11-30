@@ -256,10 +256,28 @@ export function ImportPanel(): React.JSX.Element {
             completed: completedRequests,
             total: expectedRequests,
           });
-          const result = await postJson(`/api/admin/import/${id}/${step}`, pageResultSchema, {
-            eventId: event.eventId,
-            page,
-          });
+          let result: z.infer<typeof pageResultSchema>;
+          try {
+            result = await postJson(`/api/admin/import/${id}/${step}`, pageResultSchema, {
+              eventId: event.eventId,
+              page,
+            });
+          } catch (error: unknown) {
+            if (
+              error instanceof Error &&
+              error.message.includes("El número de página excede las páginas disponibles.")
+            ) {
+              completedRequests = Math.max(1, completedRequests - donePages.size);
+              if (totalPages !== null) {
+                expectedRequests -= Math.max(0, totalPages - 1);
+              }
+              donePages.clear();
+              totalPages = null;
+              page = 1;
+              continue;
+            }
+            throw error;
+          }
           for (const warning of result.warnings) warnings.add(warning);
           completedRequests += 1;
           if (totalPages === null) {

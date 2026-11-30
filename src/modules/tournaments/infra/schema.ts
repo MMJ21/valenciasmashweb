@@ -119,6 +119,7 @@ export const tournamentImportStandings = pgTable(
       .notNull()
       .references(() => players.id),
     placement: integer("placement").notNull(),
+    pageNumber: integer("page_number").notNull().default(1),
   },
   (table) => [primaryKey({ columns: [table.importId, table.eventStartggId, table.playerId] })],
 );
@@ -131,6 +132,7 @@ export const tournamentImportSets = pgTable(
       .references(() => startggImportLog.id, { onDelete: "cascade" }),
     startggId: varchar("startgg_id", { length: 64 }).notNull(),
     eventStartggId: varchar("event_startgg_id", { length: 64 }).notNull(),
+    pageNumber: integer("page_number").notNull().default(1),
     roundText: varchar("round_text", { length: 255 }),
     player1Id: uuid("player1_id").references(() => players.id),
     player2Id: uuid("player2_id").references(() => players.id),

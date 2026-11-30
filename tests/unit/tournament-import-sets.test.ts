@@ -53,6 +53,7 @@ describe("buildSetsPageStatements", () => {
             pages: {
               sets: { "sets-event": { totalPages: 2, completedPages: [1, 2] } },
             },
+            pageRequestTokens: { '["sets","sets-event"]': "request-1" },
           },
         })
         .returning();
@@ -72,7 +73,9 @@ describe("buildSetsPageStatements", () => {
           importId: log.id,
           tournamentId: tournament.id,
           eventId: "sets-event",
+          requestToken: "request-1",
           page: 1,
+          completedPage: 1,
           totalPages: 3,
           sets: [
             {
@@ -104,19 +107,70 @@ describe("buildSetsPageStatements", () => {
         pages: { sets: { "sets-event": { totalPages: 3, completedPages: [1] } } },
       });
 
+      await database
+        .update(tournamentSchema.startggImportLog)
+        .set({
+          details: {
+            pages: {
+              sets: { "sets-event": { totalPages: 3, completedPages: [1] } },
+            },
+            pageRequestTokens: { '["sets","sets-event"]': "request-2" },
+          },
+        })
+        .where(eq(tournamentSchema.startggImportLog.id, log.id));
       await executeStatements(
         database,
         buildSetsPageStatements({
           importId: log.id,
           tournamentId: tournament.id,
           eventId: "sets-event",
+          requestToken: "request-2",
           page: 2,
+          completedPage: 2,
           totalPages: 3,
           sets: [
             {
               startggId: "new-set-2",
               eventStartggId: "sets-event",
               roundText: "Round 2",
+              player1Id: null,
+              player2Id: null,
+              winnerId: null,
+              score1: null,
+              score2: null,
+              isDq: false,
+              completedAt: null,
+            },
+          ],
+        }),
+      );
+
+      await database
+        .update(tournamentSchema.startggImportLog)
+        .set({
+          details: {
+            pages: {
+              sets: { "sets-event": { totalPages: 3, completedPages: [1, 2] } },
+            },
+            pageRequestTokens: { '["sets","sets-event"]': "request-3" },
+          },
+        })
+        .where(eq(tournamentSchema.startggImportLog.id, log.id));
+      await executeStatements(
+        database,
+        buildSetsPageStatements({
+          importId: log.id,
+          tournamentId: tournament.id,
+          eventId: "sets-event",
+          requestToken: "request-3",
+          page: 2,
+          completedPage: 2,
+          totalPages: 3,
+          sets: [
+            {
+              startggId: "new-set-2-retried",
+              eventStartggId: "sets-event",
+              roundText: "Round 2 updated",
               player1Id: null,
               player2Id: null,
               winnerId: null,
@@ -139,11 +193,27 @@ describe("buildSetsPageStatements", () => {
         .where(eq(tournamentSchema.startggImportLog.id, log.id));
       expect(afterUnchangedTotal.map(({ startggId }) => startggId).sort()).toEqual([
         "new-set-1",
-        "new-set-2",
+        "new-set-2-retried",
       ]);
       expect(progressAfterUnchangedTotal?.details).toMatchObject({
         pages: { sets: { "sets-event": { totalPages: 3, completedPages: [1, 2] } } },
       });
+
+      await expect(
+        executeStatements(
+          database,
+          buildSetsPageStatements({
+            importId: log.id,
+            tournamentId: tournament.id,
+            eventId: "sets-event",
+            requestToken: "request-2",
+            page: 2,
+            completedPage: 2,
+            totalPages: 3,
+            sets: [],
+          }),
+        ),
+      ).rejects.toMatchObject({ cause: { code: "22P02" } });
     } finally {
       await client.close();
     }

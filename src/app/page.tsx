@@ -13,6 +13,13 @@ const getCachedLandingTournamentData = unstable_cache(
 
 export default async function HomePage(): Promise<React.JSX.Element> {
   const tournamentData = await getCachedLandingTournamentData();
+  const now = Date.now();
+  const visibleTournamentData = {
+    ...tournamentData,
+    upcomingTournaments: tournamentData.upcomingTournaments.filter(
+      (tournament) => Date.parse(tournament.startAt) > now,
+    ),
+  };
 
   return (
     <main className="page-container home-page">
@@ -37,7 +44,7 @@ export default async function HomePage(): Promise<React.JSX.Element> {
         </div>
       </section>
 
-      <LandingTournamentSections data={tournamentData} />
+      <LandingTournamentSections data={visibleTournamentData} />
 
       <section aria-labelledby="ranking-title" className="ranking-section" id="ranking">
         <div className="ranking-heading">

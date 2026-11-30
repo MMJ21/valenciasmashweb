@@ -394,14 +394,14 @@ async function applyIdentity(input: {
       WHERE id = ${input.userId} AND deleted_at IS NULL
       FOR UPDATE
     )
-    SELECT CASE WHEN EXISTS (SELECT 1 FROM locked_user)
-      THEN 1 ELSE 'STARTGG_IDENTITY_GUARD_CONFLICT'::integer END`,
-    sql`SELECT 1 / CASE WHEN NOT EXISTS (
+    SELECT (CASE WHEN EXISTS (SELECT 1 FROM locked_user)
+      THEN '1' ELSE 'STARTGG_IDENTITY_GUARD_CONFLICT' END)::integer`,
+    sql`SELECT (CASE WHEN NOT EXISTS (
       SELECT 1 FROM startgg_links
       WHERE user_id = ${input.userId}
         AND status = 'verified'
         AND id IS DISTINCT FROM ${linkTarget?.id ?? null}
-    ) THEN 1 ELSE 0 END`,
+    ) THEN '1' ELSE 'STARTGG_IDENTITY_GUARD_CONFLICT' END)::integer`,
   ];
   if (linkTarget?.kind === "pending") {
     statements.push(
@@ -413,8 +413,8 @@ async function applyIdentity(input: {
           AND startgg_slug = ${linkTarget.slug}
         FOR UPDATE
       )
-      SELECT CASE WHEN EXISTS (SELECT 1 FROM locked_pending_link)
-        THEN 1 ELSE 'STARTGG_IDENTITY_GUARD_CONFLICT'::integer END`,
+      SELECT (CASE WHEN EXISTS (SELECT 1 FROM locked_pending_link)
+        THEN '1' ELSE 'STARTGG_IDENTITY_GUARD_CONFLICT' END)::integer`,
     );
   }
   if (linkTarget?.kind === "historical") {
@@ -427,8 +427,8 @@ async function applyIdentity(input: {
           AND status = ${linkTarget.status}
         FOR UPDATE
       )
-      SELECT CASE WHEN EXISTS (SELECT 1 FROM locked_link)
-        THEN 1 ELSE 'STARTGG_IDENTITY_GUARD_CONFLICT'::integer END`,
+      SELECT (CASE WHEN EXISTS (SELECT 1 FROM locked_link)
+        THEN '1' ELSE 'STARTGG_IDENTITY_GUARD_CONFLICT' END)::integer`,
     );
   }
   if (supersededPendingId) {
@@ -441,8 +441,8 @@ async function applyIdentity(input: {
           AND startgg_slug = ${supersededPendingSlug}
         FOR UPDATE
       )
-      SELECT CASE WHEN EXISTS (SELECT 1 FROM locked_pending_link)
-        THEN 1 ELSE 'STARTGG_IDENTITY_GUARD_CONFLICT'::integer END`,
+      SELECT (CASE WHEN EXISTS (SELECT 1 FROM locked_pending_link)
+        THEN '1' ELSE 'STARTGG_IDENTITY_GUARD_CONFLICT' END)::integer`,
       sql`UPDATE startgg_links SET
         status = 'superseded', reviewed_by = ${input.reviewerId}, reviewed_at = now()
         WHERE id = ${supersededPendingId}
