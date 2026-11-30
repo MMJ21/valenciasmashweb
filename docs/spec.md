@@ -129,7 +129,7 @@ app_config       (key PK, value jsonb)
 - **REQ-211** Si existe un `player` con ese `startgg_player_id` sin `user`, se fusiona con el jugador del usuario y se reclama su historial. Si pertenece a otro usuario con un vínculo `verified`, se rechaza. Un vínculo `unlinked` libera la identidad externa para que otra cuenta pueda vincularla; el historial que quedó en el jugador anterior no se transfiere.
 - **REQ-212** El token de usuario NO se persiste.
 - **REQ-213** Respaldo: el usuario introduce su slug, el vínculo queda `pending` y un admin lo aprueba o rechaza.
-- **REQ-214** El usuario PUEDE desvincular. Se conserva el historial en el jugador anterior y se libera el ID externo para que otra cuenta pueda vincularlo. Las importaciones y reimportaciones de ese ID siguen asociadas al jugador local de su primer vínculo desvinculado; verificar el ID desde otra cuenta no reasigna esos resultados ni reclama el historial automáticamente.
+- **REQ-214** El usuario PUEDE desvincular. Se conserva el historial en el jugador anterior y se libera el ID externo para que otra cuenta pueda vincularlo. Una asociación histórica independiente de la cuenta conserva el jugador canónico incluso si se elimina la cuenta propietaria; las importaciones y reimportaciones del ID siguen asociadas a ese jugador y no reasignan ni reclaman automáticamente su historial.
 - **AC-210** Un vínculo `verified` por OAuth queda activo sin intervención de admin.
 - **AC-211** Dos usuarios no pueden verificar el mismo `startgg_player_id`.
 - **Riesgo abierto:** confirmar scopes y campos reales de start.gg con una prueba temprana (spike T-2.0).
@@ -138,7 +138,7 @@ app_config       (key PK, value jsonb)
 - **REQ-300** Solo `importer` y `admin` acceden a `/admin/import`. NO existen jobs programados.
 - **REQ-301** Flujo: pegar URL o slug, luego previsualización (nombre, fecha, ciudad, eventos de Smash Ultimate `videogameId = 1386`, participantes), luego confirmar e importar.
 - **REQ-302** Solo se importan eventos individuales de Smash Ultimate. Los demás juegos se ignoran y se informa; los eventos de equipo quedan fuera de v1 y se resolverán en una fase futura.
-- **REQ-303** La importación DEBE ser idempotente: upsert por `startgg_id` y reimportar no duplica datos.
+- **REQ-303** La importación DEBE ser idempotente: los reintentos reemplazan la página preparada correspondiente y la publicación deduplica sets por `startgg_id`; reimportar no duplica resultados.
 - **REQ-304** La importación DEBE ejecutarse por lotes (torneo, eventos, standings paginados, sets paginados) con endpoints por paso y progreso visible en el cliente, para respetar los límites de CPU y subrequests de Workers.
 - **REQ-305** El cliente de start.gg DEBE respetar el límite de 80 peticiones por 60 s, con *throttling* y reintento con *backoff* ante 429.
 - **REQ-306** Se admiten torneos futuros (`upcoming`, sin sets) y se pueden reimportar con un botón "actualizar" al finalizar.

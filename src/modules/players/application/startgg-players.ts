@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { createPlayersDatabase } from "../infra/database";
-import { players, startggLinks } from "../infra/schema";
+import { players, startggPlayerHistory } from "../infra/schema";
 
 export interface StartggPlayerCandidate {
   readonly startggId: string;
@@ -22,21 +22,17 @@ export async function resolveStartggPlayers(
   const externalIds = [...uniqueCandidates.keys()];
   if (externalIds.length === 0) return new Map();
 
-  const unlinkedOwners = await database
-    .select({ startggPlayerId: startggLinks.startggUserId, playerId: players.id })
-    .from(startggLinks)
-    .innerJoin(players, eq(players.userId, startggLinks.userId))
-    .where(
-      and(inArray(startggLinks.startggUserId, externalIds), eq(startggLinks.status, "unlinked")),
-    )
-    .orderBy(asc(startggLinks.createdAt), asc(startggLinks.id));
-  const historicalPlayers = new Map<string, string>();
-  for (const owner of unlinkedOwners) {
-    if (owner.startggPlayerId && !historicalPlayers.has(owner.startggPlayerId)) {
-      // Keep reimports tied to the earliest local player that owned this identity.
-      historicalPlayers.set(owner.startggPlayerId, owner.playerId);
-    }
-  }
+  // This association is deliberately independent of the account row and survives user deletion.
+  const historicalOwners = await database
+    .select({
+      startggPlayerId: startggPlayerHistory.startggPlayerId,
+      playerId: startggPlayerHistory.playerId,
+    })
+    .from(startggPlayerHistory)
+    .where(inArray(startggPlayerHistory.startggPlayerId, externalIds));
+  const historicalPlayers = new Map(
+    historicalOwners.map(({ startggPlayerId, playerId }) => [startggPlayerId, playerId]),
+  );
   const currentExternalIds = externalIds.filter((externalId) => !historicalPlayers.has(externalId));
   if (currentExternalIds.length === 0) return historicalPlayers;
 

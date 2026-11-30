@@ -207,6 +207,8 @@ export function buildGhostPlayerMergeStatements(input: {
       WHERE player2_id = ${input.ghostPlayerId}`,
     sql`UPDATE sets SET winner_id = ${input.accountPlayerId}
       WHERE winner_id = ${input.ghostPlayerId}`,
+    sql`UPDATE startgg_player_history SET player_id = ${input.accountPlayerId}
+      WHERE player_id = ${input.ghostPlayerId}`,
     sql`INSERT INTO player_characters (player_id, character_id, is_main)
       SELECT ${input.accountPlayerId}, character_id, is_main
       FROM player_characters WHERE player_id = ${input.ghostPlayerId}
@@ -376,7 +378,14 @@ async function applyIdentity(input: {
   }
 
   let ghostPlayerId: string | null = null;
+  let detachedHistoricalPlayerId: string | null = null;
+  let ghostMergeTargetId = accountPlayer.id;
   if (externalPlayerId) {
+    const [historicalPlayer] = await database
+      .select({ playerId: schema.startggPlayerHistory.playerId })
+      .from(schema.startggPlayerHistory)
+      .where(eq(schema.startggPlayerHistory.startggPlayerId, externalPlayerId))
+      .limit(1);
     const [externalPlayer] = await database
       .select({ id: schema.players.id, userId: schema.players.userId })
       .from(schema.players)
@@ -385,7 +394,14 @@ async function applyIdentity(input: {
     if (externalPlayer?.userId && externalPlayer.userId !== input.userId) {
       throw new AppError("Ese jugador de start.gg ya pertenece a otra cuenta.", "CONFLICT");
     }
-    if (externalPlayer && externalPlayer.id !== accountPlayer.id) ghostPlayerId = externalPlayer.id;
+    if (historicalPlayer) ghostMergeTargetId = historicalPlayer.playerId;
+    if (externalPlayer && externalPlayer.id !== accountPlayer.id) {
+      if (externalPlayer.id === historicalPlayer?.playerId) {
+        detachedHistoricalPlayerId = externalPlayer.id;
+      } else {
+        ghostPlayerId = externalPlayer.id;
+      }
+    }
   }
 
   const statements: SQL[] = [
@@ -451,11 +467,17 @@ async function applyIdentity(input: {
           AND startgg_slug = ${supersededPendingSlug}`,
     );
   }
+  if (detachedHistoricalPlayerId) {
+    statements.push(
+      sql`UPDATE players SET startgg_player_id = NULL
+        WHERE id = ${detachedHistoricalPlayerId} AND user_id IS NULL`,
+    );
+  }
   if (ghostPlayerId) {
     statements.push(
       ...buildGhostPlayerMergeStatements({
         ghostPlayerId,
-        accountPlayerId: accountPlayer.id,
+        accountPlayerId: ghostMergeTargetId,
       }),
     );
   }
@@ -466,6 +488,13 @@ async function applyIdentity(input: {
       gamertag = COALESCE(gamertag, ${input.identity.player?.gamerTag ?? null})
       WHERE id = ${accountPlayer.id} AND user_id = ${input.userId}`,
   );
+  if (externalPlayerId) {
+    statements.push(
+      sql`INSERT INTO startgg_player_history (startgg_player_id, player_id)
+        VALUES (${externalPlayerId}, ${accountPlayer.id})
+        ON CONFLICT (startgg_player_id) DO NOTHING`,
+    );
+  }
   if (linkTarget?.kind === "pending") {
     statements.push(
       sql`UPDATE startgg_links SET

@@ -77,24 +77,28 @@ describe("buildGhostPlayerMergeStatements", () => {
           eventStartggId: event.startggId,
           playerId: accountPlayer.id,
           placement: 4,
+          pageNumber: 1,
         },
         {
           importId: log.id,
           eventStartggId: event.startggId,
           playerId: ghostPlayer.id,
           placement: 2,
+          pageNumber: 1,
         },
         {
           importId: log.id,
           eventStartggId: "another-event",
           playerId: ghostPlayer.id,
           placement: 1,
+          pageNumber: 1,
         },
       ]);
       await database.insert(tournamentSchema.tournamentImportSets).values({
         importId: log.id,
         startggId: "staged-merge-set",
         eventStartggId: event.startggId,
+        pageNumber: 1,
         player1Id: ghostPlayer.id,
         winnerId: ghostPlayer.id,
       });

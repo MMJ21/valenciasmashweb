@@ -773,7 +773,8 @@ async function getStoredTournamentEvents(
   if (details.eventsImported === undefined) {
     throw new Error("No se guardó el resultado de la importación de eventos.");
   }
-  if (log.status === "completed") return details.importedEvents ?? [];
+  if (details.importedEvents !== undefined) return details.importedEvents;
+  if (log.status === "completed") return [];
   if (details.eventIds.length === 0) return [];
   return database
     .select({
@@ -1116,11 +1117,17 @@ export async function commitStagedTournamentData(
       (startgg_id, event_id, round_text, player1_id, player2_id, winner_id, score1, score2, is_dq, completed_at)
       SELECT staged.startgg_id, event.id, staged.round_text, staged.player1_id, staged.player2_id,
         staged.winner_id, staged.score1, staged.score2, staged.is_dq, staged.completed_at
-      FROM tournament_import_sets AS staged
+      FROM (
+        SELECT DISTINCT ON (startgg_id)
+          startgg_id, event_startgg_id, round_text, player1_id, player2_id, winner_id,
+          score1, score2, is_dq, completed_at
+        FROM tournament_import_sets
+        WHERE import_id = ${input.importId}
+        ORDER BY startgg_id, event_startgg_id, page_number
+      ) AS staged
       INNER JOIN events AS event
         ON event.startgg_id = staged.event_startgg_id
         AND event.tournament_id = ${input.tournamentId}
-      WHERE staged.import_id = ${input.importId}
       ON CONFLICT (startgg_id) DO UPDATE SET
         event_id = EXCLUDED.event_id,
         round_text = EXCLUDED.round_text,
@@ -1477,7 +1484,7 @@ export function buildSetsPageStatements(input: {
         import_id uuid, startgg_id text, event_startgg_id text, page_number integer, round_text text, player1_id uuid, player2_id uuid,
         winner_id uuid, score1 integer, score2 integer, is_dq boolean, completed_at timestamptz
       )
-      ON CONFLICT (import_id, startgg_id) DO UPDATE SET
+      ON CONFLICT (import_id, event_startgg_id, page_number, startgg_id) DO UPDATE SET
         event_startgg_id = EXCLUDED.event_startgg_id,
         page_number = EXCLUDED.page_number,
         round_text = EXCLUDED.round_text,

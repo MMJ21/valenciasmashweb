@@ -49,7 +49,7 @@ describe("commitStagedTournamentData", () => {
             eventIds: ["new-event-id"],
             pages: {
               standings: { "new-event-id": { totalPages: 1, completedPages: [] } },
-              sets: { "new-event-id": { totalPages: 1, completedPages: [1] } },
+              sets: { "new-event-id": { totalPages: 2, completedPages: [1, 2] } },
             },
           },
         })
@@ -99,18 +99,34 @@ describe("commitStagedTournamentData", () => {
         eventStartggId: "new-event-id",
         playerId: player.id,
         placement: 2,
+        pageNumber: 1,
       });
-      await database.insert(tournamentSchema.tournamentImportSets).values({
-        importId: importLog.id,
-        startggId: "new-set-id",
-        eventStartggId: "new-event-id",
-        player1Id: player.id,
-        winnerId: player.id,
-        score1: 2,
-        score2: 1,
-        isDq: false,
-        completedAt: new Date("2026-01-03T10:00:00Z"),
-      });
+      await database.insert(tournamentSchema.tournamentImportSets).values([
+        {
+          importId: importLog.id,
+          startggId: "new-set-id",
+          eventStartggId: "new-event-id",
+          pageNumber: 1,
+          player1Id: player.id,
+          winnerId: player.id,
+          score1: 2,
+          score2: 1,
+          isDq: false,
+          completedAt: new Date("2026-01-03T10:00:00Z"),
+        },
+        {
+          importId: importLog.id,
+          startggId: "new-set-id",
+          eventStartggId: "new-event-id",
+          pageNumber: 2,
+          player1Id: player.id,
+          winnerId: player.id,
+          score1: 3,
+          score2: 0,
+          isDq: false,
+          completedAt: new Date("2026-01-03T10:00:00Z"),
+        },
+      ]);
 
       const commitInput = {
         importId: importLog.id,
@@ -144,7 +160,7 @@ describe("commitStagedTournamentData", () => {
             eventIds: ["new-event-id"],
             pages: {
               standings: { "new-event-id": { totalPages: 1, completedPages: [1] } },
-              sets: { "new-event-id": { totalPages: 1, completedPages: [1] } },
+              sets: { "new-event-id": { totalPages: 2, completedPages: [1, 2] } },
             },
           },
         })
@@ -176,6 +192,7 @@ describe("commitStagedTournamentData", () => {
       expect(publishedEvents.map(({ startggId }) => startggId)).toEqual(["new-event-id"]);
       expect(publishedStandings.map(({ placement }) => placement)).toEqual([2]);
       expect(publishedSets.map(({ startggId }) => startggId)).toEqual(["new-set-id"]);
+      expect(publishedSets[0]?.score1).toBe(2);
       expect(publishedLog?.status).toBe("completed");
       expect(stagedSets).toHaveLength(0);
     } finally {

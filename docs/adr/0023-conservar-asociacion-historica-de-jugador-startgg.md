@@ -1,6 +1,6 @@
 # ADR-0023: Conservar la asociación histórica del jugador start.gg
 
-- **Estado:** Aceptado
+- **Estado:** Sustituido por ADR-0024
 - **Fecha:** 2026-11-30
 - **Requisitos relacionados:** REQ-211, REQ-214, REQ-303
 - **Relación:** Amplía la política de liberación de identidad de ADR-0022; no la sustituye.

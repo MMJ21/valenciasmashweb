@@ -89,6 +89,7 @@ type ImportHistoryItem = z.infer<typeof historySchema>["history"][number];
 type TournamentEvent = z.infer<typeof eventsResultSchema>["events"][number];
 type EventProgress = z.infer<typeof progressSchema>["progress"]["events"][number];
 type ImportStep = "standings" | "sets";
+const MAX_PAGE_TOTAL_RESETS_PER_STEP = 3;
 
 interface RunProgress {
   readonly message: string;
@@ -239,6 +240,7 @@ export function ImportPanel(): React.JSX.Element {
         const priorStep = prior?.[step];
         let totalPages = priorStep?.totalPages ?? null;
         const donePages = new Set(priorStep?.completedPages ?? []);
+        let pageTotalResets = 0;
         if (totalPages !== null) {
           expectedRequests += Math.max(0, totalPages - 1);
         }
@@ -267,6 +269,12 @@ export function ImportPanel(): React.JSX.Element {
               error instanceof Error &&
               error.message.includes("El número de página excede las páginas disponibles.")
             ) {
+              pageTotalResets += 1;
+              if (pageTotalResets > MAX_PAGE_TOTAL_RESETS_PER_STEP) {
+                throw new Error(
+                  `El total de páginas de ${event.name} sigue cambiando; se detuvo la importación automática. Puedes reanudarla manualmente.`,
+                );
+              }
               completedRequests = Math.max(1, completedRequests - donePages.size);
               if (totalPages !== null) {
                 expectedRequests -= Math.max(0, totalPages - 1);
@@ -279,12 +287,30 @@ export function ImportPanel(): React.JSX.Element {
             throw error;
           }
           for (const warning of result.warnings) warnings.add(warning);
-          completedRequests += 1;
           if (totalPages === null) {
+            completedRequests += 1;
             totalPages = result.totalPages;
             expectedRequests += Math.max(0, totalPages - 1);
+            donePages.add(page);
+          } else if (result.totalPages !== totalPages) {
+            pageTotalResets += 1;
+            if (pageTotalResets > MAX_PAGE_TOTAL_RESETS_PER_STEP) {
+              throw new Error(
+                `El total de páginas de ${event.name} sigue cambiando; se detuvo la importación automática. Puedes reanudarla manualmente.`,
+              );
+            }
+            completedRequests = Math.max(1, completedRequests - donePages.size + 1);
+            expectedRequests -= Math.max(0, totalPages - 1);
+            totalPages = result.totalPages;
+            expectedRequests += Math.max(0, totalPages - 1);
+            donePages.clear();
+            donePages.add(page);
+            page = 1;
+            continue;
+          } else {
+            completedRequests += 1;
+            donePages.add(page);
           }
-          donePages.add(page);
           setRunProgress({
             message: `${step === "standings" ? "Clasificaciones" : "Sets"}: ${event.name}, página ${page} de ${totalPages}`,
             completed: completedRequests,

@@ -63,8 +63,18 @@ describe("buildSetsPageStatements", () => {
         .set({ activeImportId: log.id })
         .where(eq(tournamentSchema.startggTournaments.id, tournament.id));
       await database.insert(tournamentSchema.tournamentImportSets).values([
-        { importId: log.id, startggId: "old-set-1", eventStartggId: "sets-event" },
-        { importId: log.id, startggId: "old-set-2", eventStartggId: "sets-event" },
+        {
+          importId: log.id,
+          startggId: "old-set-1",
+          eventStartggId: "sets-event",
+          pageNumber: 1,
+        },
+        {
+          importId: log.id,
+          startggId: "old-set-2",
+          eventStartggId: "sets-event",
+          pageNumber: 2,
+        },
       ]);
 
       await executeStatements(
@@ -130,6 +140,18 @@ describe("buildSetsPageStatements", () => {
           totalPages: 3,
           sets: [
             {
+              startggId: "new-set-1",
+              eventStartggId: "sets-event",
+              roundText: "Round 1 duplicate",
+              player1Id: null,
+              player2Id: null,
+              winnerId: null,
+              score1: null,
+              score2: null,
+              isDq: false,
+              completedAt: null,
+            },
+            {
               startggId: "new-set-2",
               eventStartggId: "sets-event",
               roundText: "Round 2",
@@ -144,6 +166,20 @@ describe("buildSetsPageStatements", () => {
           ],
         }),
       );
+
+      const duplicatedPageRows = await database
+        .select({
+          startggId: tournamentSchema.tournamentImportSets.startggId,
+          pageNumber: tournamentSchema.tournamentImportSets.pageNumber,
+        })
+        .from(tournamentSchema.tournamentImportSets)
+        .where(eq(tournamentSchema.tournamentImportSets.importId, log.id));
+      expect(
+        duplicatedPageRows
+          .filter(({ startggId }) => startggId === "new-set-1")
+          .map(({ pageNumber }) => pageNumber)
+          .sort(),
+      ).toEqual([1, 2]);
 
       await database
         .update(tournamentSchema.startggImportLog)

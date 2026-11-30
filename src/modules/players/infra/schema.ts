@@ -55,6 +55,14 @@ export const startggLinks = pgTable(
   ],
 );
 
+export const startggPlayerHistory = pgTable("startgg_player_history", {
+  startggPlayerId: varchar("startgg_player_id", { length: 64 }).primaryKey(),
+  playerId: uuid("player_id")
+    .notNull()
+    .references(() => players.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const playerCharacters = pgTable(
   "player_characters",
   {

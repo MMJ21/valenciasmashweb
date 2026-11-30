@@ -12,7 +12,7 @@ import * as tournamentSchema from "@/modules/tournaments/infra/schema";
 const schema = { ...authSchema, ...playerSchema, ...tournamentSchema };
 
 describe("resolveStartggPlayers", () => {
-  it("keeps reimported identities attached to the earliest unlinked local player", async () => {
+  it("keeps a persisted player association after the linked account is deleted", async () => {
     const client = new PGlite();
     try {
       await migrate(drizzle(client), { migrationsFolder: resolve(process.cwd(), "drizzle") });
@@ -35,7 +35,7 @@ describe("resolveStartggPlayers", () => {
         .insert(playerSchema.players)
         .values({
           userId: currentOwner.id,
-          startggPlayerId: "relinked-startgg-id",
+          startggPlayerId: "relinked-player-id",
           gamertag: "Current player",
         })
         .returning();
@@ -45,29 +45,34 @@ describe("resolveStartggPlayers", () => {
       await database.insert(playerSchema.startggLinks).values([
         {
           userId: previousOwner.id,
-          startggUserId: "relinked-startgg-id",
+          startggUserId: previousOwner.id,
           startggSlug: "user/previous",
           status: "unlinked",
         },
         {
           userId: currentOwner.id,
-          startggUserId: "relinked-startgg-id",
+          startggUserId: currentOwner.id,
           startggSlug: "user/current",
           status: "verified",
         },
       ]);
+      await database.insert(playerSchema.startggPlayerHistory).values({
+        startggPlayerId: "relinked-player-id",
+        playerId: previousPlayer.id,
+      });
+      await database.delete(authSchema.user).where(eq(authSchema.user.id, previousOwner.id));
 
       const resolved = await resolveStartggPlayers(database, [
-        { startggId: "relinked-startgg-id", gamertag: "External player" },
+        { startggId: "relinked-player-id", gamertag: "External player" },
       ]);
       const previousHistoryPlayer = await database
-        .select({ id: playerSchema.players.id })
+        .select({ id: playerSchema.players.id, userId: playerSchema.players.userId })
         .from(playerSchema.players)
         .where(eq(playerSchema.players.id, previousPlayer.id));
 
-      expect(resolved.get("relinked-startgg-id")).toBe(previousPlayer.id);
-      expect(resolved.get("relinked-startgg-id")).not.toBe(currentPlayer.id);
-      expect(previousHistoryPlayer).toHaveLength(1);
+      expect(resolved.get("relinked-player-id")).toBe(previousPlayer.id);
+      expect(resolved.get("relinked-player-id")).not.toBe(currentPlayer.id);
+      expect(previousHistoryPlayer).toEqual([{ id: previousPlayer.id, userId: null }]);
     } finally {
       await client.close();
     }

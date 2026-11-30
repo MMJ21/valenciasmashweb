@@ -45,7 +45,13 @@ describe("buildStandingsPageStatements", () => {
         .insert(playerSchema.players)
         .values({ startggPlayerId: "standings-player", gamertag: "Player" })
         .returning();
-      if (!owner || !tournament || !player) throw new Error("No se pudieron crear las filas base.");
+      const [previousPagePlayer] = await database
+        .insert(playerSchema.players)
+        .values({ startggPlayerId: "previous-page-player", gamertag: "Previous page player" })
+        .returning();
+      if (!owner || !tournament || !player || !previousPagePlayer) {
+        throw new Error("No se pudieron crear las filas base.");
+      }
       const [log] = await database
         .insert(tournamentSchema.startggImportLog)
         .values({
@@ -69,7 +75,7 @@ describe("buildStandingsPageStatements", () => {
       await database.insert(tournamentSchema.tournamentImportStandings).values({
         importId: log.id,
         eventStartggId: "standings-event",
-        playerId: player.id,
+        playerId: previousPagePlayer.id,
         placement: 1,
         pageNumber: 2,
       });
@@ -99,6 +105,7 @@ describe("buildStandingsPageStatements", () => {
       expect(stagedRows.map(({ placement, pageNumber }) => ({ placement, pageNumber }))).toEqual([
         { placement: 2, pageNumber: 1 },
       ]);
+      expect(stagedRows.map(({ playerId }) => playerId)).not.toContain(previousPagePlayer.id);
       expect(storedLog?.details).toMatchObject({
         pages: { standings: { "standings-event": { totalPages: 3, completedPages: [1] } } },
       });
