@@ -82,7 +82,7 @@ export async function POST(
     const message = error instanceof Error ? error.message : "No se pudo finalizar la importación.";
     const status = message.includes("No se encontró")
       ? 404
-      : message.includes("sustituida")
+      : message.includes("sustituida") || message.includes("páginas sin importar")
         ? 409
         : 502;
     return Response.json({ message }, { status, headers: { "Cache-Control": "no-store" } });

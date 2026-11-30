@@ -45,7 +45,13 @@ describe("commitStagedTournamentData", () => {
           tournamentId: tournament.id,
           action: "reimport",
           status: "in_progress",
-          details: {},
+          details: {
+            eventIds: ["new-event-id"],
+            pages: {
+              standings: { "new-event-id": { totalPages: 1, completedPages: [] } },
+              sets: { "new-event-id": { totalPages: 1, completedPages: [1] } },
+            },
+          },
         })
         .returning();
       if (!importLog) throw new Error("No se creó el registro de importación.");
@@ -106,7 +112,7 @@ describe("commitStagedTournamentData", () => {
         completedAt: new Date("2026-01-03T10:00:00Z"),
       });
 
-      await commitStagedTournamentData(database, {
+      const commitInput = {
         importId: importLog.id,
         tournamentId: tournament.id,
         pendingTournament: {
@@ -120,7 +126,30 @@ describe("commitStagedTournamentData", () => {
           numAttendees: 1,
           url: "https://www.start.gg/tournament/updated",
         },
-      });
+      } as const;
+
+      await expect(commitStagedTournamentData(database, commitInput)).rejects.toThrow(
+        "Aún quedan páginas sin importar.",
+      );
+      const unpublishedEvents = await database
+        .select()
+        .from(tournamentSchema.startggEvents)
+        .where(eq(tournamentSchema.startggEvents.tournamentId, tournament.id));
+      expect(unpublishedEvents.map(({ startggId }) => startggId)).toEqual(["old-event-id"]);
+
+      await database
+        .update(tournamentSchema.startggImportLog)
+        .set({
+          details: {
+            eventIds: ["new-event-id"],
+            pages: {
+              standings: { "new-event-id": { totalPages: 1, completedPages: [1] } },
+              sets: { "new-event-id": { totalPages: 1, completedPages: [1] } },
+            },
+          },
+        })
+        .where(eq(tournamentSchema.startggImportLog.id, importLog.id));
+      await commitStagedTournamentData(database, commitInput);
 
       const [publishedTournament] = await database
         .select()

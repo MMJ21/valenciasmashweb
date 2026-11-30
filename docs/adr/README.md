@@ -35,6 +35,7 @@ Este directorio registra las decisiones de arquitectura de ValenciaSmash mediant
 | [0019](0019-evitar-despliegue-de-sha-obsoleto.md)                | Evitar despliegues de un SHA obsoleto de `master`             | Aceptado             |
 | [0020](0020-aplicacion-oauth-startgg-por-entorno.md)             | Aplicación OAuth de start.gg por entorno                      | Aceptado             |
 | [0021](0021-state-oauth-en-cookie-http-only.md)                  | Estado OAuth en cookie temporal protegida                     | Aceptado             |
+| [0022](0022-liberar-identidad-startgg-al-desvincular.md)         | Liberar identidad start.gg al desvincular                     | Aceptado             |
 
 ## Plantilla
 

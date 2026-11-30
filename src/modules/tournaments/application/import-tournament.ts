@@ -405,7 +405,7 @@ export async function beginTournamentImport(input: {
     await database
       .update(startggImportLog)
       .set({
-        details: sql`${startggImportLog.details} || jsonb_build_object('startggTournamentId', ${tournament.id})`,
+        details: sql`${startggImportLog.details} || jsonb_build_object('startggTournamentId', ${String(tournament.id)})`,
       })
       .where(and(eq(startggImportLog.id, log.id), eq(startggImportLog.status, "initializing")));
     await assertLatestImportForSlug(database, log.id, input.slug, tournament.id);
@@ -585,6 +585,66 @@ function currentImportGuard(importId: string, tournamentId: string): SQL {
   ) AS current_import`;
 }
 
+function stagedPageCompletionGuard(importId: string): SQL {
+  return sql`WITH locked_import AS (
+    SELECT id, details FROM import_log
+    WHERE id = ${importId} AND status = 'in_progress'
+    FOR UPDATE
+  ), required_pages AS (
+    SELECT progress.value AS progress
+    FROM locked_import AS imported
+    CROSS JOIN LATERAL jsonb_array_elements_text(
+      COALESCE(imported.details->'eventIds', '[]'::jsonb)
+    ) AS event(event_id)
+    CROSS JOIN LATERAL (VALUES
+      (imported.details #> ARRAY['pages', 'standings', event.event_id]),
+      (imported.details #> ARRAY['pages', 'sets', event.event_id])
+    ) AS progress(value)
+  ), incomplete_pages AS (
+    SELECT 1
+    FROM required_pages
+    WHERE progress IS NULL OR NOT COALESCE(
+      CASE
+        WHEN (progress->>'totalPages')::integer = 0
+          THEN COALESCE(progress->'completedPages', '[]'::jsonb) @> '[1]'::jsonb
+        ELSE (
+          SELECT COUNT(DISTINCT page.value::integer) = (progress->>'totalPages')::integer
+          FROM jsonb_array_elements_text(
+            COALESCE(progress->'completedPages', '[]'::jsonb)
+          ) AS page(value)
+          WHERE page.value::integer BETWEEN 1 AND (progress->>'totalPages')::integer
+        )
+      END,
+      false
+    )
+  )
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM locked_import)
+    AND NOT EXISTS (SELECT 1 FROM incomplete_pages)
+    THEN 1 ELSE (
+      'STARTGG_IMPORT_PAGES_INCOMPLETE' ||
+      COALESCE((SELECT id::text FROM locked_import LIMIT 1), '')
+    )::integer END`;
+}
+
+function isIncompletePageGuardFailure(error: unknown): boolean {
+  let current: unknown = error;
+  const seen = new Set<object>();
+  while (typeof current === "object" && current !== null && !seen.has(current)) {
+    seen.add(current);
+    if (
+      "code" in current &&
+      current.code === "22P02" &&
+      "message" in current &&
+      typeof current.message === "string" &&
+      current.message.includes("STARTGG_IMPORT_PAGES_INCOMPLETE")
+    ) {
+      return true;
+    }
+    current = "cause" in current ? current.cause : null;
+  }
+  return false;
+}
+
 async function supersedeImport(
   database: Awaited<ReturnType<typeof createTournamentDatabase>>,
   previousImportId: string | null,
@@ -600,33 +660,136 @@ async function supersedeImport(
   ]);
 }
 
-async function updateEventProgress(
+function hasPostgresCode(error: unknown, code: string): boolean {
+  let current: unknown = error;
+  const seen = new Set<object>();
+  while (typeof current === "object" && current !== null && !seen.has(current)) {
+    seen.add(current);
+    if ("code" in current && current.code === code) return true;
+    current = "cause" in current ? current.cause : null;
+  }
+  return false;
+}
+
+async function getStoredTournamentEvents(
   database: Awaited<ReturnType<typeof createTournamentDatabase>>,
   importId: string,
-  tournamentId: string,
-  events: readonly { readonly id: string }[],
-): Promise<void> {
-  const updated = await database
-    .update(startggImportLog)
-    .set({
-      details: sql`${startggImportLog.details} || ${JSON.stringify({
-        eventsImported: events.length,
-        eventIds: events.map((event) => event.id),
-      })}::jsonb`,
+  access: ImportAccess,
+): Promise<
+  readonly { readonly id: string; readonly name: string; readonly numEntrants: number | null }[]
+> {
+  const { details } = await getImportContext(database, importId, access, true);
+  if (details.eventsImported === undefined) {
+    throw new Error("No se guardó el resultado de la importación de eventos.");
+  }
+  if (details.eventIds.length === 0) return [];
+  return database
+    .select({
+      id: tournamentImportEvents.startggId,
+      name: tournamentImportEvents.name,
+      numEntrants: tournamentImportEvents.numEntrants,
     })
+    .from(tournamentImportEvents)
     .where(
       and(
-        eq(startggImportLog.id, importId),
-        eq(startggImportLog.status, "in_progress"),
-        sql`EXISTS (
-          SELECT 1 FROM tournaments
-          WHERE id = ${tournamentId} AND active_import_id = ${importId}
-        )`,
+        eq(tournamentImportEvents.importId, importId),
+        inArray(tournamentImportEvents.startggId, details.eventIds),
       ),
-    )
-    .returning();
-  if (!updated[0])
-    throw new Error("Esta importación fue sustituida por otra ejecución más reciente.");
+    );
+}
+
+export function buildTournamentEventStagingStatements(input: {
+  readonly importId: string;
+  readonly tournamentId: string;
+  readonly events: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly numEntrants: number | null;
+  }[];
+}): readonly SQL[] {
+  const stagedEvents = JSON.stringify(
+    input.events.map((event) => ({
+      import_id: input.importId,
+      startgg_id: event.id,
+      name: event.name,
+      videogame_id: "1386",
+      num_entrants: event.numEntrants,
+    })),
+  );
+  const eventIds = JSON.stringify(input.events.map((event) => event.id));
+  const writeOnlyIfUninitialized = sql`NOT EXISTS (
+    SELECT 1 FROM import_log
+    WHERE id = ${input.importId} AND details ? 'eventsImported'
+  )`;
+  return [
+    currentImportGuard(input.importId, input.tournamentId),
+    sql`INSERT INTO tournament_import_events (import_id, startgg_id, name, videogame_id, num_entrants)
+      SELECT import_id, startgg_id, name, videogame_id, num_entrants
+      FROM jsonb_to_recordset(${stagedEvents}::jsonb) AS incoming(
+        import_id uuid, startgg_id text, name text, videogame_id text, num_entrants integer
+      )
+      WHERE ${writeOnlyIfUninitialized}
+      ON CONFLICT (import_id, startgg_id) DO UPDATE SET
+        name = EXCLUDED.name,
+        videogame_id = EXCLUDED.videogame_id,
+        num_entrants = EXCLUDED.num_entrants`,
+    sql`DELETE FROM tournament_import_events AS staged
+      WHERE staged.import_id = ${input.importId}
+        AND ${writeOnlyIfUninitialized}
+        AND NOT EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(${eventIds}::jsonb) AS current_ids(id)
+          WHERE current_ids.id = staged.startgg_id
+        )`,
+    sql`DELETE FROM tournament_import_standings AS staged
+      WHERE staged.import_id = ${input.importId}
+        AND ${writeOnlyIfUninitialized}
+        AND NOT EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(${eventIds}::jsonb) AS current_ids(id)
+          WHERE current_ids.id = staged.event_startgg_id
+        )`,
+    sql`DELETE FROM tournament_import_sets AS staged
+      WHERE staged.import_id = ${input.importId}
+        AND ${writeOnlyIfUninitialized}
+        AND NOT EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(${eventIds}::jsonb) AS current_ids(id)
+          WHERE current_ids.id = staged.event_startgg_id
+        )`,
+    sql`UPDATE import_log SET details = details || ${JSON.stringify({
+      eventsImported: input.events.length,
+      eventIds: input.events.map((event) => event.id),
+    })}::jsonb
+      WHERE id = ${input.importId}
+        AND status = 'in_progress'
+        AND NOT (details ? 'eventsImported')`,
+  ];
+}
+
+async function stageTournamentEvents(
+  database: Awaited<ReturnType<typeof createTournamentDatabase>>,
+  input: {
+    readonly importId: string;
+    readonly tournamentId: string;
+    readonly events: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly numEntrants: number | null;
+    }[];
+    readonly access: ImportAccess;
+  },
+): Promise<
+  readonly { readonly id: string; readonly name: string; readonly numEntrants: number | null }[]
+> {
+  try {
+    await executeImportStatements(database, buildTournamentEventStagingStatements(input));
+  } catch (error: unknown) {
+    if (!hasPostgresCode(error, "22012")) throw error;
+    try {
+      return await getStoredTournamentEvents(database, input.importId, input.access);
+    } catch {
+      throw new Error("Esta importación fue sustituida por otra ejecución más reciente.");
+    }
+  }
+  return getStoredTournamentEvents(database, input.importId, input.access);
 }
 
 async function executeImportStatements(
@@ -671,22 +834,11 @@ export async function recordTournamentImportPageProgress(input: {
       )
     )`;
   const nextDetails = sql`jsonb_set(${startggImportLog.details}, ${pagePath}, ${nextProgress}, true)`;
-  const updated = await input.database
-    .update(startggImportLog)
-    .set({ details: nextDetails })
-    .where(
-      and(
-        eq(startggImportLog.id, input.importId),
-        eq(startggImportLog.status, "in_progress"),
-        sql`EXISTS (
-          SELECT 1 FROM tournaments
-          WHERE id = ${input.tournamentId} AND active_import_id = ${input.importId}
-        )`,
-      ),
-    )
-    .returning();
-  if (!updated[0])
-    throw new Error("Esta importación fue sustituida por otra ejecución más reciente.");
+  await executeImportStatements(input.database, [
+    currentImportGuard(input.importId, input.tournamentId),
+    sql`UPDATE import_log SET details = ${nextDetails}
+      WHERE id = ${input.importId} AND status = 'in_progress'`,
+  ]);
 }
 
 export async function completeTournamentImport(
@@ -739,6 +891,7 @@ export async function commitStagedTournamentData(
 ): Promise<void> {
   const statements: SQL[] = [
     currentImportGuard(input.importId, input.tournamentId),
+    stagedPageCompletionGuard(input.importId),
     sql`INSERT INTO events (startgg_id, tournament_id, name, videogame_id, num_entrants)
       SELECT startgg_id, ${input.tournamentId}, name, videogame_id, num_entrants
       FROM tournament_import_events
@@ -824,7 +977,14 @@ export async function commitStagedTournamentData(
       WHERE id = ${input.importId} AND status = 'in_progress'`,
   );
 
-  await executeImportStatements(database, statements);
+  try {
+    await executeImportStatements(database, statements);
+  } catch (error: unknown) {
+    if (isIncompletePageGuardFailure(error)) {
+      throw new Error("Aún quedan páginas sin importar.");
+    }
+    throw error;
+  }
 }
 
 export async function importTournamentEvents(
@@ -869,64 +1029,20 @@ export async function importTournamentEvents(
     (event) => event.videogame?.id === "1386" && event.entrantSizeMin === 1,
   );
   const ignoredEvents = result.tournament.events.length - events.length;
-  if (events.length > 0) {
-    const stagedEvents = JSON.stringify(
-      events.map((event) => ({
-        import_id: importId,
-        startgg_id: event.id,
-        name: event.name,
-        videogame_id: "1386",
-        num_entrants: event.numEntrants,
-      })),
-    );
-    await executeImportStatements(database, [
-      currentImportGuard(importId, details.tournamentId),
-      sql`INSERT INTO tournament_import_events (import_id, startgg_id, name, videogame_id, num_entrants)
-        SELECT import_id, startgg_id, name, videogame_id, num_entrants
-        FROM jsonb_to_recordset(${stagedEvents}::jsonb) AS incoming(
-          import_id uuid, startgg_id text, name text, videogame_id text, num_entrants integer
-        )
-        ON CONFLICT (import_id, startgg_id) DO UPDATE SET
-          name = EXCLUDED.name,
-          videogame_id = EXCLUDED.videogame_id,
-          num_entrants = EXCLUDED.num_entrants`,
-      sql`DELETE FROM tournament_import_events AS staged
-        WHERE staged.import_id = ${importId}
-          AND NOT EXISTS (
-            SELECT 1 FROM jsonb_array_elements_text(${JSON.stringify(events.map((event) => event.id))}::jsonb) AS current_ids(id)
-            WHERE current_ids.id = staged.startgg_id
-          )`,
-      sql`DELETE FROM tournament_import_standings AS staged
-        WHERE staged.import_id = ${importId}
-          AND NOT EXISTS (
-            SELECT 1 FROM jsonb_array_elements_text(${JSON.stringify(events.map((event) => event.id))}::jsonb) AS current_ids(id)
-            WHERE current_ids.id = staged.event_startgg_id
-          )`,
-      sql`DELETE FROM tournament_import_sets AS staged
-        WHERE staged.import_id = ${importId}
-          AND NOT EXISTS (
-            SELECT 1 FROM jsonb_array_elements_text(${JSON.stringify(events.map((event) => event.id))}::jsonb) AS current_ids(id)
-            WHERE current_ids.id = staged.event_startgg_id
-          )`,
-    ]);
-  } else {
-    await executeImportStatements(database, [
-      currentImportGuard(importId, details.tournamentId),
-      sql`DELETE FROM tournament_import_events WHERE import_id = ${importId}`,
-      sql`DELETE FROM tournament_import_standings WHERE import_id = ${importId}`,
-      sql`DELETE FROM tournament_import_sets WHERE import_id = ${importId}`,
-    ]);
-  }
-
-  await updateEventProgress(database, importId, details.tournamentId, events);
+  const storedEvents = await stageTournamentEvents(database, {
+    importId,
+    tournamentId: details.tournamentId,
+    events,
+    access,
+  });
   const importCompleted =
-    events.length === 0 ? await completeTournamentImport(importId, access) : false;
+    storedEvents.length === 0 ? await completeTournamentImport(importId, access) : false;
   return {
     importId,
     step: "events",
-    rowsImported: events.length,
+    rowsImported: storedEvents.length,
     importCompleted,
-    events: events.map((event) => ({
+    events: storedEvents.map((event) => ({
       eventId: event.id,
       name: event.name,
       numEntrants: event.numEntrants,
@@ -1032,9 +1148,9 @@ export async function importStandingsPage(input: {
       : [];
   });
   const placements = placementsWithExternalIds.map(({ eventStartggId, playerId, placement }) => ({
-    importId: input.importId,
-    eventStartggId,
-    playerId,
+    import_id: input.importId,
+    event_startgg_id: eventStartggId,
+    player_id: playerId,
     placement,
   }));
   if (placements.length > 0) {
@@ -1095,6 +1211,98 @@ function entrantPlayerMap(
   return result;
 }
 
+export function buildSetsPageStatements(input: {
+  readonly importId: string;
+  readonly tournamentId: string;
+  readonly eventId: string;
+  readonly page: number;
+  readonly totalPages: number;
+  readonly sets: readonly {
+    readonly startggId: string;
+    readonly eventStartggId: string;
+    readonly roundText: string | null;
+    readonly player1Id: string | null;
+    readonly player2Id: string | null;
+    readonly winnerId: string | null;
+    readonly score1: number | null;
+    readonly score2: number | null;
+    readonly isDq: boolean;
+    readonly completedAt: Date | null;
+  }[];
+}): readonly SQL[] {
+  const progressPath = sql`ARRAY['pages', 'sets', ${input.eventId}]::text[]`;
+  const totalPagesPath = sql`ARRAY['pages', 'sets', ${input.eventId}, 'totalPages']::text[]`;
+  const stagedSets = JSON.stringify(
+    input.sets.map((set) => ({
+      import_id: input.importId,
+      startgg_id: set.startggId,
+      event_startgg_id: set.eventStartggId,
+      round_text: set.roundText,
+      player1_id: set.player1Id,
+      player2_id: set.player2Id,
+      winner_id: set.winnerId,
+      score1: set.score1,
+      score2: set.score2,
+      is_dq: set.isDq,
+      completed_at: set.completedAt?.toISOString() ?? null,
+    })),
+  );
+  const hasChangedTotal = sql`(
+    SELECT (details #>> ${totalPagesPath})::integer IS NOT NULL
+      AND (details #>> ${totalPagesPath})::integer IS DISTINCT FROM ${input.totalPages}::integer
+    FROM import_log WHERE id = ${input.importId}
+  )`;
+  const nextProgress = sql`CASE
+    WHEN ${hasChangedTotal} THEN jsonb_build_object(
+      'totalPages', ${input.totalPages}::integer,
+      'completedPages', jsonb_build_array(${input.page}::integer)
+    )
+    ELSE COALESCE(details #> ${progressPath}, '{}'::jsonb) || jsonb_build_object(
+      'totalPages', ${input.totalPages}::integer,
+      'completedPages', (
+        SELECT COALESCE(jsonb_agg(page_number ORDER BY page_number), '[]'::jsonb)
+        FROM (
+          SELECT DISTINCT page_number
+          FROM (
+            SELECT value::integer AS page_number
+            FROM jsonb_array_elements_text(
+              COALESCE(details #> ARRAY['pages', 'sets', ${input.eventId}, 'completedPages'], '[]'::jsonb)
+            ) AS old_pages(value)
+            UNION SELECT ${input.page}::integer
+          ) AS all_pages
+        ) AS unique_pages
+      )
+    )
+  END`;
+
+  return [
+    currentImportGuard(input.importId, input.tournamentId),
+    sql`DELETE FROM tournament_import_sets
+      WHERE import_id = ${input.importId}
+        AND event_startgg_id = ${input.eventId}
+        AND ${hasChangedTotal}`,
+    sql`INSERT INTO tournament_import_sets
+      (import_id, startgg_id, event_startgg_id, round_text, player1_id, player2_id, winner_id, score1, score2, is_dq, completed_at)
+      SELECT import_id, startgg_id, event_startgg_id, round_text, player1_id, player2_id, winner_id, score1, score2, is_dq, completed_at
+      FROM jsonb_to_recordset(${stagedSets}::jsonb) AS incoming(
+        import_id uuid, startgg_id text, event_startgg_id text, round_text text, player1_id uuid, player2_id uuid,
+        winner_id uuid, score1 integer, score2 integer, is_dq boolean, completed_at timestamptz
+      )
+      ON CONFLICT (import_id, startgg_id) DO UPDATE SET
+        event_startgg_id = EXCLUDED.event_startgg_id,
+        round_text = EXCLUDED.round_text,
+        player1_id = EXCLUDED.player1_id,
+        player2_id = EXCLUDED.player2_id,
+        winner_id = EXCLUDED.winner_id,
+        score1 = EXCLUDED.score1,
+        score2 = EXCLUDED.score2,
+        is_dq = EXCLUDED.is_dq,
+        completed_at = EXCLUDED.completed_at`,
+    sql`UPDATE import_log SET details = jsonb_set(details, ${progressPath}, ${nextProgress}, true)
+      WHERE id = ${input.importId} AND status = 'in_progress'`,
+  ];
+}
+
 export async function importSetsPage(input: {
   readonly importId: string;
   readonly eventId: string;
@@ -1138,53 +1346,17 @@ export async function importSetsPage(input: {
       completedAt: toDate(set.completedAt),
     };
   });
-  if (setRows.length > 0) {
-    const stagedSets = JSON.stringify(
-      setRows.map((set) => ({
-        import_id: set.importId,
-        startgg_id: set.startggId,
-        event_startgg_id: set.eventStartggId,
-        round_text: set.roundText,
-        player1_id: set.player1Id,
-        player2_id: set.player2Id,
-        winner_id: set.winnerId,
-        score1: set.score1,
-        score2: set.score2,
-        is_dq: set.isDq,
-        completed_at: set.completedAt?.toISOString() ?? null,
-      })),
-    );
-    await executeImportStatements(database, [
-      currentImportGuard(input.importId, details.tournamentId),
-      sql`INSERT INTO tournament_import_sets
-        (import_id, startgg_id, event_startgg_id, round_text, player1_id, player2_id, winner_id, score1, score2, is_dq, completed_at)
-        SELECT import_id, startgg_id, event_startgg_id, round_text, player1_id, player2_id, winner_id, score1, score2, is_dq, completed_at
-      FROM jsonb_to_recordset(${stagedSets}::jsonb) AS incoming(
-          import_id uuid, startgg_id text, event_startgg_id text, round_text text, player1_id uuid, player2_id uuid,
-          winner_id uuid, score1 integer, score2 integer, is_dq boolean, completed_at timestamptz
-        )
-        ON CONFLICT (import_id, startgg_id) DO UPDATE SET
-          event_startgg_id = EXCLUDED.event_startgg_id,
-          round_text = EXCLUDED.round_text,
-          player1_id = EXCLUDED.player1_id,
-          player2_id = EXCLUDED.player2_id,
-          winner_id = EXCLUDED.winner_id,
-          score1 = EXCLUDED.score1,
-          score2 = EXCLUDED.score2,
-          is_dq = EXCLUDED.is_dq,
-          completed_at = EXCLUDED.completed_at`,
-    ]);
-  }
-
-  await recordTournamentImportPageProgress({
+  await executeImportStatements(
     database,
-    importId: input.importId,
-    tournamentId: details.tournamentId,
-    step: "sets",
-    eventId: input.eventId,
-    page: input.page,
-    totalPages,
-  });
+    buildSetsPageStatements({
+      importId: input.importId,
+      tournamentId: details.tournamentId,
+      eventId: event.startggId,
+      page: input.page,
+      totalPages,
+      sets: setRows,
+    }),
+  );
   const importCompleted = await completeTournamentImport(input.importId, input.access);
   return {
     importId: input.importId,

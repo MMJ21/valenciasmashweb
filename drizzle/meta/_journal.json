@@ -85,6 +85,13 @@
       "when": 1796029544816,
       "tag": "0011_silly_kronos",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796033341930,
+      "tag": "0012_fat_major_mapleleaf",
+      "breakpoints": true
     }
   ]
 }

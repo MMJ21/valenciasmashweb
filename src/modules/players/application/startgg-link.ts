@@ -21,6 +21,32 @@ export interface PendingStartggLink {
   readonly createdAt: string;
 }
 
+export function buildStartggLinkRequestStatements(
+  userId: string,
+  slug: StartggUserSlug,
+): readonly SQL[] {
+  return [
+    sql`SELECT 1 / COUNT(*) FROM (
+      SELECT id FROM "user"
+      WHERE id = ${userId} AND deleted_at IS NULL
+      FOR UPDATE
+    ) AS active_user`,
+    sql`SELECT 1 / CASE WHEN NOT EXISTS (
+      SELECT 1 FROM startgg_links
+      WHERE user_id = ${userId} AND status = 'verified'
+    ) THEN 1 ELSE 0 END`,
+    sql`UPDATE startgg_links
+      SET startgg_slug = ${slug}, reviewed_by = NULL, reviewed_at = NULL
+      WHERE user_id = ${userId} AND status = 'pending'`,
+    sql`INSERT INTO startgg_links (user_id, startgg_user_id, startgg_slug, status)
+      SELECT ${userId}, NULL, ${slug}, 'pending'
+      WHERE NOT EXISTS (
+        SELECT 1 FROM startgg_links
+        WHERE user_id = ${userId} AND status = 'pending'
+      )`,
+  ];
+}
+
 async function executeStatements(
   database: Awaited<ReturnType<typeof createPlayersDatabase>>,
   statements: readonly SQL[],
@@ -84,51 +110,12 @@ export async function storeStartggGamertag(input: {
 export async function requestStartggLink(userId: string, slug: StartggUserSlug): Promise<void> {
   const database = await createPlayersDatabase();
   await ensurePlayerForUser(userId);
-  const [verifiedLink] = await database
-    .select({ id: schema.startggLinks.id })
-    .from(schema.startggLinks)
-    .where(and(eq(schema.startggLinks.userId, userId), eq(schema.startggLinks.status, "verified")))
-    .limit(1);
-  if (verifiedLink) throw new AppError("Ya tienes una cuenta de start.gg vinculada.", "CONFLICT");
-
-  const [pendingLink] = await database
-    .select({ id: schema.startggLinks.id })
-    .from(schema.startggLinks)
-    .where(and(eq(schema.startggLinks.userId, userId), eq(schema.startggLinks.status, "pending")))
-    .limit(1);
-  if (pendingLink) {
-    try {
-      const updated = await database
-        .update(schema.startggLinks)
-        .set({ startggSlug: slug, reviewedBy: null, reviewedAt: null })
-        .where(
-          and(
-            eq(schema.startggLinks.id, pendingLink.id),
-            eq(schema.startggLinks.userId, userId),
-            eq(schema.startggLinks.status, "pending"),
-          ),
-        )
-        .returning();
-      if (updated.length === 0) {
-        throw new AppError("La solicitud ya no está pendiente.", "CONFLICT");
-      }
-    } catch (error: unknown) {
-      if (isUniqueViolation(error)) {
-        throw new AppError("Ese perfil ya tiene una solicitud pendiente de revisión.", "CONFLICT");
-      }
-      throw error;
-    }
-    return;
-  }
-
   try {
-    await database.insert(schema.startggLinks).values({
-      userId,
-      startggUserId: null,
-      startggSlug: slug,
-      status: "pending",
-    });
+    await executeStatements(database, buildStartggLinkRequestStatements(userId, slug));
   } catch (error: unknown) {
+    if (hasPostgresCode(error, "22012")) {
+      throw new AppError("Ya tienes una cuenta vinculada o la cuenta no está activa.", "CONFLICT");
+    }
     if (isUniqueViolation(error)) {
       throw new AppError("Ese perfil ya tiene una solicitud pendiente de revisión.", "CONFLICT");
     }
@@ -136,15 +123,97 @@ export async function requestStartggLink(userId: string, slug: StartggUserSlug):
   }
 }
 
-function isUniqueViolation(error: unknown): boolean {
+function hasPostgresCode(error: unknown, code: string): boolean {
   let current: unknown = error;
   const seen = new Set<object>();
   while (typeof current === "object" && current !== null && !seen.has(current)) {
     seen.add(current);
-    if ("code" in current && current.code === "23505") return true;
+    if ("code" in current && current.code === code) return true;
     current = "cause" in current ? current.cause : null;
   }
   return false;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return hasPostgresCode(error, "23505");
+}
+
+const IDENTITY_GUARD_FAILURE = "STARTGG_IDENTITY_GUARD_CONFLICT";
+
+function isIdentityGuardFailure(error: unknown): boolean {
+  let current: unknown = error;
+  const seen = new Set<object>();
+  while (typeof current === "object" && current !== null && !seen.has(current)) {
+    seen.add(current);
+    if (
+      "code" in current &&
+      current.code === "22P02" &&
+      "message" in current &&
+      typeof current.message === "string" &&
+      current.message.includes(IDENTITY_GUARD_FAILURE)
+    ) {
+      return true;
+    }
+    current = "cause" in current ? current.cause : null;
+  }
+  return false;
+}
+
+export function buildGhostPlayerMergeStatements(input: {
+  readonly ghostPlayerId: string;
+  readonly accountPlayerId: string;
+}): readonly SQL[] {
+  return [
+    sql`UPDATE standings AS owned
+      SET placement = LEAST(owned.placement, ghost.placement)
+      FROM standings AS ghost
+      WHERE ghost.player_id = ${input.ghostPlayerId}
+        AND owned.event_id = ghost.event_id
+        AND owned.player_id = ${input.accountPlayerId}`,
+    sql`UPDATE tournament_import_standings AS owned
+      SET placement = LEAST(owned.placement, ghost.placement)
+      FROM tournament_import_standings AS ghost
+      WHERE ghost.player_id = ${input.ghostPlayerId}
+        AND owned.import_id = ghost.import_id
+        AND owned.event_startgg_id = ghost.event_startgg_id
+        AND owned.player_id = ${input.accountPlayerId}`,
+    sql`DELETE FROM tournament_import_standings AS ghost
+      WHERE ghost.player_id = ${input.ghostPlayerId}
+        AND EXISTS (
+          SELECT 1 FROM tournament_import_standings AS owned
+          WHERE owned.import_id = ghost.import_id
+            AND owned.event_startgg_id = ghost.event_startgg_id
+            AND owned.player_id = ${input.accountPlayerId}
+        )`,
+    sql`UPDATE tournament_import_standings SET player_id = ${input.accountPlayerId}
+      WHERE player_id = ${input.ghostPlayerId}`,
+    sql`UPDATE tournament_import_sets SET player1_id = ${input.accountPlayerId}
+      WHERE player1_id = ${input.ghostPlayerId}`,
+    sql`UPDATE tournament_import_sets SET player2_id = ${input.accountPlayerId}
+      WHERE player2_id = ${input.ghostPlayerId}`,
+    sql`UPDATE tournament_import_sets SET winner_id = ${input.accountPlayerId}
+      WHERE winner_id = ${input.ghostPlayerId}`,
+    sql`DELETE FROM standings AS ghost
+      WHERE ghost.player_id = ${input.ghostPlayerId}
+        AND EXISTS (
+          SELECT 1 FROM standings AS owned
+          WHERE owned.event_id = ghost.event_id AND owned.player_id = ${input.accountPlayerId}
+        )`,
+    sql`UPDATE standings SET player_id = ${input.accountPlayerId}
+      WHERE player_id = ${input.ghostPlayerId}`,
+    sql`UPDATE sets SET player1_id = ${input.accountPlayerId}
+      WHERE player1_id = ${input.ghostPlayerId}`,
+    sql`UPDATE sets SET player2_id = ${input.accountPlayerId}
+      WHERE player2_id = ${input.ghostPlayerId}`,
+    sql`UPDATE sets SET winner_id = ${input.accountPlayerId}
+      WHERE winner_id = ${input.ghostPlayerId}`,
+    sql`INSERT INTO player_characters (player_id, character_id, is_main)
+      SELECT ${input.accountPlayerId}, character_id, is_main
+      FROM player_characters WHERE player_id = ${input.ghostPlayerId}
+      ON CONFLICT (player_id, character_id) DO NOTHING`,
+    sql`DELETE FROM player_characters WHERE player_id = ${input.ghostPlayerId}`,
+    sql`DELETE FROM players WHERE id = ${input.ghostPlayerId} AND user_id IS NULL`,
+  ];
 }
 
 async function getAccountPlayer(userId: string) {
@@ -198,16 +267,25 @@ async function applyIdentity(input: {
     .where(
       and(
         eq(schema.startggLinks.startggUserId, input.identity.id),
-        inArray(schema.startggLinks.status, ["verified", "unlinked"]),
+        eq(schema.startggLinks.status, "verified"),
       ),
     )
     .limit(1);
   if (externalOwner && externalOwner.userId !== input.userId) {
-    throw new AppError(
-      "Esta cuenta de start.gg ya está vinculada o estuvo vinculada a otro usuario.",
-      "CONFLICT",
-    );
+    throw new AppError("Esta cuenta de start.gg ya está vinculada a otro usuario.", "CONFLICT");
   }
+  const [ownUnlinkedLink] = await database
+    .select({ id: schema.startggLinks.id, status: schema.startggLinks.status })
+    .from(schema.startggLinks)
+    .where(
+      and(
+        eq(schema.startggLinks.userId, input.userId),
+        eq(schema.startggLinks.startggUserId, input.identity.id),
+        eq(schema.startggLinks.status, "unlinked"),
+      ),
+    )
+    .limit(1);
+  const reusableLink = externalOwner ?? ownUnlinkedLink;
 
   let linkTarget:
     | { readonly kind: "pending"; readonly id: string; readonly slug: string }
@@ -240,11 +318,12 @@ async function applyIdentity(input: {
         "CONFLICT",
       );
     }
-    if (externalOwner) {
+    if (reusableLink) {
       linkTarget = {
         kind: "historical",
-        id: externalOwner.id,
-        status: externalOwner.status === "verified" ? "verified" : "unlinked",
+        id: reusableLink.id,
+        status:
+          "status" in reusableLink && reusableLink.status === "verified" ? "verified" : "unlinked",
       };
       supersededPendingId = pendingLink.id;
       supersededPendingSlug = pendingLink.startggSlug;
@@ -252,11 +331,12 @@ async function applyIdentity(input: {
       linkTarget = { kind: "pending", id: pendingLink.id, slug: pendingLink.startggSlug };
     }
   } else {
-    if (externalOwner) {
+    if (reusableLink) {
       linkTarget = {
         kind: "historical",
-        id: externalOwner.id,
-        status: externalOwner.status === "verified" ? "verified" : "unlinked",
+        id: reusableLink.id,
+        status:
+          "status" in reusableLink && reusableLink.status === "verified" ? "verified" : "unlinked",
       };
       const [existingPending] = await database
         .select({ id: schema.startggLinks.id, startggSlug: schema.startggLinks.startggSlug })
@@ -309,9 +389,13 @@ async function applyIdentity(input: {
   }
 
   const statements: SQL[] = [
-    sql`SELECT 1 / COUNT(*) FROM (
-      SELECT id FROM "user" WHERE id = ${input.userId} AND deleted_at IS NULL FOR UPDATE
-    ) AS active_user`,
+    sql`WITH locked_user AS (
+      SELECT id FROM "user"
+      WHERE id = ${input.userId} AND deleted_at IS NULL
+      FOR UPDATE
+    )
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM locked_user)
+      THEN 1 ELSE 'STARTGG_IDENTITY_GUARD_CONFLICT'::integer END`,
     sql`SELECT 1 / CASE WHEN NOT EXISTS (
       SELECT 1 FROM startgg_links
       WHERE user_id = ${input.userId}
@@ -321,38 +405,44 @@ async function applyIdentity(input: {
   ];
   if (linkTarget?.kind === "pending") {
     statements.push(
-      sql`SELECT 1 / COUNT(*) FROM (
+      sql`WITH locked_pending_link AS (
         SELECT id FROM startgg_links
         WHERE id = ${linkTarget.id}
           AND user_id = ${input.userId}
           AND status = 'pending'
           AND startgg_slug = ${linkTarget.slug}
         FOR UPDATE
-      ) AS reviewed_pending_link`,
+      )
+      SELECT CASE WHEN EXISTS (SELECT 1 FROM locked_pending_link)
+        THEN 1 ELSE 'STARTGG_IDENTITY_GUARD_CONFLICT'::integer END`,
     );
   }
   if (linkTarget?.kind === "historical") {
     statements.push(
-      sql`SELECT 1 / COUNT(*) FROM (
+      sql`WITH locked_link AS (
         SELECT id FROM startgg_links
         WHERE id = ${linkTarget.id}
           AND user_id = ${input.userId}
           AND startgg_user_id = ${input.identity.id}
           AND status = ${linkTarget.status}
         FOR UPDATE
-      ) AS existing_link`,
+      )
+      SELECT CASE WHEN EXISTS (SELECT 1 FROM locked_link)
+        THEN 1 ELSE 'STARTGG_IDENTITY_GUARD_CONFLICT'::integer END`,
     );
   }
   if (supersededPendingId) {
     statements.push(
-      sql`SELECT 1 / COUNT(*) FROM (
+      sql`WITH locked_pending_link AS (
         SELECT id FROM startgg_links
         WHERE id = ${supersededPendingId}
           AND user_id = ${input.userId}
           AND status = 'pending'
           AND startgg_slug = ${supersededPendingSlug}
         FOR UPDATE
-      ) AS superseded_pending_link`,
+      )
+      SELECT CASE WHEN EXISTS (SELECT 1 FROM locked_pending_link)
+        THEN 1 ELSE 'STARTGG_IDENTITY_GUARD_CONFLICT'::integer END`,
       sql`UPDATE startgg_links SET
         status = 'superseded', reviewed_by = ${input.reviewerId}, reviewed_at = now()
         WHERE id = ${supersededPendingId}
@@ -363,21 +453,10 @@ async function applyIdentity(input: {
   }
   if (ghostPlayerId) {
     statements.push(
-      sql`DELETE FROM standings AS ghost
-        WHERE ghost.player_id = ${ghostPlayerId}
-          AND EXISTS (
-            SELECT 1 FROM standings AS owned
-            WHERE owned.event_id = ghost.event_id AND owned.player_id = ${accountPlayer.id}
-          )`,
-      sql`UPDATE standings SET player_id = ${accountPlayer.id} WHERE player_id = ${ghostPlayerId}`,
-      sql`UPDATE sets SET player1_id = ${accountPlayer.id} WHERE player1_id = ${ghostPlayerId}`,
-      sql`UPDATE sets SET player2_id = ${accountPlayer.id} WHERE player2_id = ${ghostPlayerId}`,
-      sql`UPDATE sets SET winner_id = ${accountPlayer.id} WHERE winner_id = ${ghostPlayerId}`,
-      sql`INSERT INTO player_characters (player_id, character_id, is_main)
-        SELECT ${accountPlayer.id}, character_id, is_main FROM player_characters WHERE player_id = ${ghostPlayerId}
-        ON CONFLICT (player_id, character_id) DO NOTHING`,
-      sql`DELETE FROM player_characters WHERE player_id = ${ghostPlayerId}`,
-      sql`DELETE FROM players WHERE id = ${ghostPlayerId} AND user_id IS NULL`,
+      ...buildGhostPlayerMergeStatements({
+        ghostPlayerId,
+        accountPlayerId: accountPlayer.id,
+      }),
     );
   }
   statements.push(
@@ -431,7 +510,20 @@ async function applyIdentity(input: {
     );
   }
 
-  await executeStatements(database, statements);
+  try {
+    await executeStatements(database, statements);
+  } catch (error: unknown) {
+    if (isIdentityGuardFailure(error)) {
+      throw new AppError(
+        "La solicitud cambió o dejó de estar pendiente durante la confirmación.",
+        "CONFLICT",
+      );
+    }
+    if (isUniqueViolation(error)) {
+      throw new AppError("La cuenta o el jugador de start.gg ya está vinculado.", "CONFLICT");
+    }
+    throw error;
+  }
 }
 
 export async function linkStartggAccount(userId: string, identity: StartggIdentity): Promise<void> {

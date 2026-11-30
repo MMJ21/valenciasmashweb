@@ -48,9 +48,7 @@ export const startggLinks = pgTable(
     uniqueIndex("startgg_links_user_external_unique").on(table.userId, table.startggUserId),
     uniqueIndex("startgg_links_owner_external_unique")
       .on(table.startggUserId)
-      .where(
-        sql`${table.status} IN ('verified', 'unlinked') AND ${table.startggUserId} IS NOT NULL`,
-      ),
+      .where(sql`${table.status} = 'verified' AND ${table.startggUserId} IS NOT NULL`),
     uniqueIndex("startgg_links_pending_slug_unique")
       .on(table.startggSlug)
       .where(sql`${table.status} = 'pending' AND ${table.startggSlug} IS NOT NULL`),

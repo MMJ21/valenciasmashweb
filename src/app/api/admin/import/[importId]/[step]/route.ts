@@ -79,7 +79,9 @@ export async function POST(
     const status =
       message.includes("No se encontró") || message.includes("no pertenece")
         ? 404
-        : message.includes("ya no está en curso") || message.includes("sustituida")
+        : message.includes("ya no está en curso") ||
+            message.includes("sustituida") ||
+            message.includes("páginas sin importar")
           ? 409
           : message.includes("número de página")
             ? 400

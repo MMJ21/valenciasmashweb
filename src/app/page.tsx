@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 const getCachedLandingTournamentData = unstable_cache(
   async () => getLandingTournamentData(),
   ["landing-tournament-data-v1"],
-  { revalidate: false, tags: ["landing-tournaments"] },
+  { revalidate: 3600, tags: ["landing-tournaments"] },
 );
 
 export default async function HomePage(): Promise<React.JSX.Element> {

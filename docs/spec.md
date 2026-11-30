@@ -126,10 +126,10 @@ app_config       (key PK, value jsonb)
 
 ### 6.3 Vinculación con start.gg
 - **REQ-210** Método principal: OAuth2 de start.gg (scope `user.identity`). Tras el callback se consulta `currentUser { id slug player { id gamerTag } }`.
-- **REQ-211** Si existe un `player` con ese `startgg_player_id` sin `user`, se fusiona con el jugador del usuario y se reclama su historial. Si ya pertenece a otro usuario, se rechaza con error.
+- **REQ-211** Si existe un `player` con ese `startgg_player_id` sin `user`, se fusiona con el jugador del usuario y se reclama su historial. Si pertenece a otro usuario con un vínculo `verified`, se rechaza. Un vínculo `unlinked` libera la identidad externa para que otra cuenta pueda vincularla; el historial que quedó en el jugador anterior no se transfiere.
 - **REQ-212** El token de usuario NO se persiste.
 - **REQ-213** Respaldo: el usuario introduce su slug, el vínculo queda `pending` y un admin lo aprueba o rechaza.
-- **REQ-214** El usuario PUEDE desvincular; el historial permanece en el jugador.
+- **REQ-214** El usuario PUEDE desvincular. Se conserva el historial en el jugador anterior, pero se libera el ID externo para que otra cuenta pueda vincularlo; la nueva cuenta no reclama ese historial automáticamente.
 - **AC-210** Un vínculo `verified` por OAuth queda activo sin intervención de admin.
 - **AC-211** Dos usuarios no pueden verificar el mismo `startgg_player_id`.
 - **Riesgo abierto:** confirmar scopes y campos reales de start.gg con una prueba temprana (spike T-2.0).
