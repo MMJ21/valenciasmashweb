@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { user } from "@/lib/db/auth-schema";
 import { players } from "@/modules/players/infra/schema";
 import { createTournamentDatabase } from "../infra/database";
@@ -26,6 +26,7 @@ const VALENCIA_AREA_CITIES = [
   "Moncada",
   "Tavernes Blanques",
 ] as const;
+const VALENCIA_AREA_CITY_KEYS = VALENCIA_AREA_CITIES.map((city) => city.toLocaleLowerCase("es-ES"));
 
 export interface LandingTournament {
   readonly id: string;
@@ -88,7 +89,7 @@ export async function loadLandingTournamentData(
         gt(startggTournaments.startAt, now),
         or(
           eq(startggTournaments.isOnline, true),
-          ...VALENCIA_AREA_CITIES.map((city) => ilike(startggTournaments.city, `%${city}%`)),
+          inArray(sql`lower(btrim(${startggTournaments.city}))`, VALENCIA_AREA_CITY_KEYS),
         ),
       ),
     )

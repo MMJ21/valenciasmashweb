@@ -11,7 +11,7 @@ export const tournamentInputSchema = z.object({
     .transform((value, context) => {
       let candidate = value;
 
-      if (value.startsWith("https://") || value.startsWith("http://")) {
+      if (/^https?:\/\//i.test(value)) {
         let url: URL;
         try {
           url = new URL(value);

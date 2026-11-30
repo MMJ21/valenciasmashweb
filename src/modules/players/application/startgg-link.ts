@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, ne, sql, type SQL } from "drizzle-orm";
 import { AppError } from "@/lib/errors";
 import * as authSchema from "@/lib/db/auth-schema";
 import { createPlayersDatabase } from "../infra/database";
@@ -98,10 +98,20 @@ export async function requestStartggLink(userId: string, slug: StartggUserSlug):
     .limit(1);
   if (pendingLink) {
     try {
-      await database
+      const updated = await database
         .update(schema.startggLinks)
         .set({ startggSlug: slug, reviewedBy: null, reviewedAt: null })
-        .where(eq(schema.startggLinks.id, pendingLink.id));
+        .where(
+          and(
+            eq(schema.startggLinks.id, pendingLink.id),
+            eq(schema.startggLinks.userId, userId),
+            eq(schema.startggLinks.status, "pending"),
+          ),
+        )
+        .returning();
+      if (updated.length === 0) {
+        throw new AppError("La solicitud ya no está pendiente.", "CONFLICT");
+      }
     } catch (error: unknown) {
       if (isUniqueViolation(error)) {
         throw new AppError("Ese perfil ya tiene una solicitud pendiente de revisión.", "CONFLICT");
@@ -127,7 +137,14 @@ export async function requestStartggLink(userId: string, slug: StartggUserSlug):
 }
 
 function isUniqueViolation(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
+  let current: unknown = error;
+  const seen = new Set<object>();
+  while (typeof current === "object" && current !== null && !seen.has(current)) {
+    seen.add(current);
+    if ("code" in current && current.code === "23505") return true;
+    current = "cause" in current ? current.cause : null;
+  }
+  return false;
 }
 
 async function getAccountPlayer(userId: string) {
@@ -171,8 +188,12 @@ async function applyIdentity(input: {
     .limit(1);
   if (otherAccountLink)
     throw new AppError("Ya tienes otra cuenta de start.gg vinculada.", "CONFLICT");
-  const [accountHistoricalLink] = await database
-    .select({ startggUserId: schema.startggLinks.startggUserId })
+  const [externalOwner] = await database
+    .select({
+      id: schema.startggLinks.id,
+      userId: schema.startggLinks.userId,
+      status: schema.startggLinks.status,
+    })
     .from(schema.startggLinks)
     .where(
       and(
@@ -181,41 +202,20 @@ async function applyIdentity(input: {
       ),
     )
     .limit(1);
-  if (accountHistoricalLink) {
-    const [externalOwner] = await database
-      .select({ userId: schema.startggLinks.userId })
-      .from(schema.startggLinks)
-      .where(
-        and(
-          eq(schema.startggLinks.startggUserId, input.identity.id),
-          inArray(schema.startggLinks.status, ["verified", "unlinked"]),
-        ),
-      )
-      .limit(1);
-    if (externalOwner && externalOwner.userId !== input.userId) {
-      throw new AppError(
-        "Esta cuenta de start.gg ya está vinculada o estuvo vinculada a otro usuario.",
-        "CONFLICT",
-      );
-    }
+  if (externalOwner && externalOwner.userId !== input.userId) {
+    throw new AppError(
+      "Esta cuenta de start.gg ya está vinculada o estuvo vinculada a otro usuario.",
+      "CONFLICT",
+    );
   }
 
-  const [existingVerifiedLink] = await database
-    .select({ id: schema.startggLinks.id, userId: schema.startggLinks.userId })
-    .from(schema.startggLinks)
-    .where(
-      and(
-        eq(schema.startggLinks.startggUserId, input.identity.id),
-        eq(schema.startggLinks.status, "verified"),
-      ),
-    )
-    .limit(1);
-  if (existingVerifiedLink && existingVerifiedLink.userId !== input.userId) {
-    throw new AppError("Esta cuenta de start.gg ya está vinculada a otro usuario.", "CONFLICT");
-  }
-
-  let pendingLinkId = input.pendingLinkId;
-  if (pendingLinkId) {
+  let linkTarget:
+    | { readonly kind: "pending"; readonly id: string; readonly slug: string }
+    | { readonly kind: "historical"; readonly id: string; readonly status: "verified" | "unlinked" }
+    | null = null;
+  let supersededPendingId: string | null = null;
+  let supersededPendingSlug: string | null = null;
+  if (input.pendingLinkId) {
     const [pendingLink] = await database
       .select({
         id: schema.startggLinks.id,
@@ -224,7 +224,10 @@ async function applyIdentity(input: {
       })
       .from(schema.startggLinks)
       .where(
-        and(eq(schema.startggLinks.id, pendingLinkId), eq(schema.startggLinks.status, "pending")),
+        and(
+          eq(schema.startggLinks.id, input.pendingLinkId),
+          eq(schema.startggLinks.status, "pending"),
+        ),
       )
       .limit(1);
     if (
@@ -237,32 +240,58 @@ async function applyIdentity(input: {
         "CONFLICT",
       );
     }
-  } else {
-    const [existingLink] = await database
-      .select({ id: schema.startggLinks.id })
-      .from(schema.startggLinks)
-      .where(
-        and(
-          eq(schema.startggLinks.userId, input.userId),
-          eq(schema.startggLinks.startggUserId, input.identity.id),
-          inArray(schema.startggLinks.status, ["verified", "unlinked"]),
-        ),
-      )
-      .limit(1);
-    if (existingLink) {
-      pendingLinkId = existingLink.id;
+    if (externalOwner) {
+      linkTarget = {
+        kind: "historical",
+        id: externalOwner.id,
+        status: externalOwner.status === "verified" ? "verified" : "unlinked",
+      };
+      supersededPendingId = pendingLink.id;
+      supersededPendingSlug = pendingLink.startggSlug;
     } else {
+      linkTarget = { kind: "pending", id: pendingLink.id, slug: pendingLink.startggSlug };
+    }
+  } else {
+    if (externalOwner) {
+      linkTarget = {
+        kind: "historical",
+        id: externalOwner.id,
+        status: externalOwner.status === "verified" ? "verified" : "unlinked",
+      };
       const [existingPending] = await database
-        .select({ id: schema.startggLinks.id })
+        .select({ id: schema.startggLinks.id, startggSlug: schema.startggLinks.startggSlug })
         .from(schema.startggLinks)
         .where(
           and(
             eq(schema.startggLinks.userId, input.userId),
             eq(schema.startggLinks.status, "pending"),
+            isNotNull(schema.startggLinks.startggSlug),
           ),
         )
         .limit(1);
-      pendingLinkId = existingPending?.id ?? null;
+      if (existingPending?.startggSlug) {
+        supersededPendingId = existingPending.id;
+        supersededPendingSlug = existingPending.startggSlug;
+      }
+    } else {
+      const [existingPending] = await database
+        .select({ id: schema.startggLinks.id, startggSlug: schema.startggLinks.startggSlug })
+        .from(schema.startggLinks)
+        .where(
+          and(
+            eq(schema.startggLinks.userId, input.userId),
+            eq(schema.startggLinks.status, "pending"),
+            isNotNull(schema.startggLinks.startggSlug),
+          ),
+        )
+        .limit(1);
+      if (existingPending?.startggSlug) {
+        linkTarget = {
+          kind: "pending",
+          id: existingPending.id,
+          slug: existingPending.startggSlug,
+        };
+      }
     }
   }
 
@@ -283,7 +312,55 @@ async function applyIdentity(input: {
     sql`SELECT 1 / COUNT(*) FROM (
       SELECT id FROM "user" WHERE id = ${input.userId} AND deleted_at IS NULL FOR UPDATE
     ) AS active_user`,
+    sql`SELECT 1 / CASE WHEN NOT EXISTS (
+      SELECT 1 FROM startgg_links
+      WHERE user_id = ${input.userId}
+        AND status = 'verified'
+        AND id IS DISTINCT FROM ${linkTarget?.id ?? null}
+    ) THEN 1 ELSE 0 END`,
   ];
+  if (linkTarget?.kind === "pending") {
+    statements.push(
+      sql`SELECT 1 / COUNT(*) FROM (
+        SELECT id FROM startgg_links
+        WHERE id = ${linkTarget.id}
+          AND user_id = ${input.userId}
+          AND status = 'pending'
+          AND startgg_slug = ${linkTarget.slug}
+        FOR UPDATE
+      ) AS reviewed_pending_link`,
+    );
+  }
+  if (linkTarget?.kind === "historical") {
+    statements.push(
+      sql`SELECT 1 / COUNT(*) FROM (
+        SELECT id FROM startgg_links
+        WHERE id = ${linkTarget.id}
+          AND user_id = ${input.userId}
+          AND startgg_user_id = ${input.identity.id}
+          AND status = ${linkTarget.status}
+        FOR UPDATE
+      ) AS existing_link`,
+    );
+  }
+  if (supersededPendingId) {
+    statements.push(
+      sql`SELECT 1 / COUNT(*) FROM (
+        SELECT id FROM startgg_links
+        WHERE id = ${supersededPendingId}
+          AND user_id = ${input.userId}
+          AND status = 'pending'
+          AND startgg_slug = ${supersededPendingSlug}
+        FOR UPDATE
+      ) AS superseded_pending_link`,
+      sql`UPDATE startgg_links SET
+        status = 'superseded', reviewed_by = ${input.reviewerId}, reviewed_at = now()
+        WHERE id = ${supersededPendingId}
+          AND user_id = ${input.userId}
+          AND status = 'pending'
+          AND startgg_slug = ${supersededPendingSlug}`,
+    );
+  }
   if (ghostPlayerId) {
     statements.push(
       sql`DELETE FROM standings AS ghost
@@ -310,7 +387,7 @@ async function applyIdentity(input: {
       gamertag = COALESCE(gamertag, ${input.identity.player?.gamerTag ?? null})
       WHERE id = ${accountPlayer.id} AND user_id = ${input.userId}`,
   );
-  if (pendingLinkId) {
+  if (linkTarget?.kind === "pending") {
     statements.push(
       sql`UPDATE startgg_links SET
         startgg_user_id = ${input.identity.id},
@@ -320,7 +397,24 @@ async function applyIdentity(input: {
         verified_via = ${input.verifiedVia},
         reviewed_by = ${input.reviewerId},
         reviewed_at = ${input.reviewerId ? new Date() : null}
-        WHERE id = ${pendingLinkId} AND user_id = ${input.userId}`,
+        WHERE id = ${linkTarget.id}
+          AND user_id = ${input.userId}
+          AND status = 'pending'
+          AND startgg_slug = ${linkTarget.slug}`,
+    );
+  } else if (linkTarget?.kind === "historical") {
+    statements.push(
+      sql`UPDATE startgg_links SET
+        startgg_slug = ${input.identity.slug},
+        startgg_gamertag = ${input.identity.player?.gamerTag ?? null},
+        status = 'verified',
+        verified_via = ${input.verifiedVia},
+        reviewed_by = ${input.reviewerId},
+        reviewed_at = ${input.reviewerId ? new Date() : null}
+        WHERE id = ${linkTarget.id}
+          AND user_id = ${input.userId}
+          AND startgg_user_id = ${input.identity.id}
+          AND status = ${linkTarget.status}`,
     );
   } else {
     statements.push(

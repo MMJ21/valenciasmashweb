@@ -67,10 +67,10 @@ players          (id, user_id NULL UNIQUE, startgg_player_id UNIQUE NULL, startg
                   gamertag, first_name, last_name, twitter, twitch, avatar_url, bio, created_at)
 player_characters(player_id, character_id, is_main)          -- PK compuesta; máximo 2 en v1
 startgg_links    (id, user_id, startgg_user_id NULL, startgg_slug NULL, startgg_gamertag NULL,
-                  status: pending|verified|rejected|unlinked,
+                  status: pending|verified|rejected|unlinked|superseded,
                   verified_via: oauth|admin, reviewed_by NULL, reviewed_at NULL, created_at)
 tournaments      (id, startgg_id UNIQUE, name, slug, start_at, city, is_online,
-                  state: upcoming|ongoing|completed, num_attendees, url, imported_at)
+                  state: importing|upcoming|ongoing|completed, num_attendees, url, imported_at, active_import_id NULL)
 events           (id, startgg_id UNIQUE, tournament_id, name, videogame_id, num_entrants)
 standings        (event_id, player_id, placement)             -- PK compuesta
 sets             (id, startgg_id UNIQUE, event_id, round_text, player1_id, player2_id,

@@ -45,9 +45,10 @@ export async function POST(
   }
 
   const { importId, step } = parsedParams.data;
+  const access = { userId: session.user.id, isAdmin: session.user.role === "admin" };
   try {
     if (step === "events") {
-      const result = await importTournamentEvents(importId);
+      const result = await importTournamentEvents(importId, access);
       if (result.importCompleted) revalidateTag("landing-tournaments");
       return Response.json(result, { headers: { "Cache-Control": "no-store" } });
     }
@@ -68,7 +69,7 @@ export async function POST(
         { status: 400 },
       );
     }
-    const pageInput = { importId, ...parsedBody.data };
+    const pageInput = { importId, ...parsedBody.data, access };
     const result =
       step === "standings" ? await importStandingsPage(pageInput) : await importSetsPage(pageInput);
     if (result.importCompleted) revalidateTag("landing-tournaments");
@@ -78,7 +79,7 @@ export async function POST(
     const status =
       message.includes("No se encontró") || message.includes("no pertenece")
         ? 404
-        : message.includes("ya no está en curso")
+        : message.includes("ya no está en curso") || message.includes("sustituida")
           ? 409
           : message.includes("número de página")
             ? 400

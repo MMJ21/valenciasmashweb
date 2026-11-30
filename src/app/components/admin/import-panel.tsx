@@ -61,12 +61,14 @@ const pageResultSchema = z.object({
   importCompleted: z.boolean().optional(),
   warnings: z.array(z.string()),
 });
+const completionSchema = z.object({ status: z.literal("completed") });
 
 const progressSchema = z.object({
   progress: z.object({
     id: z.string().uuid(),
     status: z.string(),
     slug: z.string(),
+    eventsImported: z.number().nullable(),
     events: z.array(
       z.object({
         eventId: z.string(),
@@ -145,6 +147,7 @@ function formatStatus(status: string): string {
   if (status === "in_progress") return "En curso";
   if (status === "completed" || status === "success") return "Completada";
   if (status === "failed") return "Fallida";
+  if (status === "superseded") return "Sustituida";
   if (status === "not_found") return "No encontrada";
   return status;
 }
@@ -275,6 +278,8 @@ export function ImportPanel(): React.JSX.Element {
       }
     }
 
+    await postJson(`/api/admin/import/${id}`, completionSchema);
+
     if (warnings.size > 0) setErrorMessage([...warnings].join(" "));
     setRunProgress({
       message: "Importación completada.",
@@ -323,7 +328,7 @@ export function ImportPanel(): React.JSX.Element {
         throw new Error("Esta importación ya no está en curso y no se puede reanudar.");
       }
       const events: readonly TournamentEvent[] =
-        stored.events.length === 0
+        stored.eventsImported === null
           ? await loadEvents(id)
           : stored.events.map(({ eventId, name, numEntrants }) => ({
               eventId,

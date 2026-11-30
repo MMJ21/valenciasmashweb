@@ -25,6 +25,7 @@ export { tournamentInputSchema } from "./domain/tournament-input";
 export type { TournamentInput } from "./domain/tournament-input";
 export {
   beginTournamentImport,
+  completeTournamentImport,
   getTournamentImportProgress,
   importSetsPage,
   importStandingsPage,
@@ -39,3 +40,5 @@ export type {
 } from "./application/import-tournament";
 export { isDisqualifiedSet, normalizeSetScore } from "./domain/set-result";
 export type { ExternalScore } from "./domain/set-result";
+export { hasCompletedEveryPage } from "./domain/import-progress";
+export type { PageProgress } from "./domain/import-progress";

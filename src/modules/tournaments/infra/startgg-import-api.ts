@@ -6,6 +6,7 @@ const scoreValue = z.union([z.string(), z.number()]).nullable();
 const pageInfoSchema = z.object({
   total: z.number().nullable(),
   totalPages: z.number().nullable(),
+  perPage: z.number().positive().nullable(),
 });
 const playerSchema = z.object({ id: externalId, gamerTag: z.string().nullable() }).nullable();
 const participantSchema = z.object({ player: playerSchema });
@@ -114,7 +115,7 @@ export async function fetchStandingsPage(
       event(id: $eventId) {
         standings(query: { page: $page, perPage: $perPage }) {
           nodes { placement entrant { id participants { player { id gamerTag } } } }
-          pageInfo { total totalPages }
+          pageInfo { total totalPages perPage }
         }
       }
     }`,
@@ -139,7 +140,7 @@ export async function fetchSetsPage(
               standing { stats { score { value } } }
             }
           }
-          pageInfo { total totalPages }
+          pageInfo { total totalPages perPage }
         }
       }
     }`,

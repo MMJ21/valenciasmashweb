@@ -11,6 +11,10 @@ describe("tournamentInputSchema", () => {
       "https://www.start.gg/tournament/project-x-4-fiesta-en-la-piscina/details",
       "tournament/project-x-4-fiesta-en-la-piscina",
     ],
+    [
+      "HTTPS://www.start.gg/tournament/project-x-4-fiesta-en-la-piscina/details",
+      "tournament/project-x-4-fiesta-en-la-piscina",
+    ],
   ])("normalizes %s", (tournament, slug) => {
     expect(tournamentInputSchema.parse({ tournament })).toEqual({ tournament: slug });
   });

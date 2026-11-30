@@ -122,6 +122,9 @@ for (const event of events) {
 
     let entrantHasPlayer = false;
     for (const participant of entrant.participants) {
+      const hasPlayerId = participant.player?.id !== null && participant.player?.id !== undefined;
+      if (hasPlayerId) entrantHasPlayer = true;
+      else participantsWithoutPlayerId += 1;
       if (participant.id === null) {
         participantsWithoutId += 1;
         continue;
@@ -131,12 +134,9 @@ for (const event of events) {
       participantEvents.set(participant.id, eventSet);
 
       if (participant.player?.id) {
-        entrantHasPlayer = true;
         const playerSet = playerIdsByParticipant.get(participant.id) ?? new Set<string>();
         playerSet.add(participant.player.id);
         playerIdsByParticipant.set(participant.id, playerSet);
-      } else {
-        participantsWithoutPlayerId += 1;
       }
     }
     if (!entrantHasPlayer) entrantsWithoutPlayerId += 1;

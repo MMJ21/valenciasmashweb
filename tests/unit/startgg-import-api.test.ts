@@ -57,7 +57,7 @@ describe("start.gg import queries", () => {
     const { client, calls } = clientWithResponse({
       event: {
         standings: {
-          pageInfo: { total: 1, totalPages: 1 },
+          pageInfo: { total: 1, totalPages: 1, perPage: 100 },
           nodes: [
             {
               placement: 1,
@@ -81,7 +81,7 @@ describe("start.gg import queries", () => {
     const { client, calls } = clientWithResponse({
       event: {
         sets: {
-          pageInfo: { total: 1, totalPages: 1 },
+          pageInfo: { total: 1, totalPages: 1, perPage: 49 },
           nodes: [
             {
               id: 51,

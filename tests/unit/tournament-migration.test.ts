@@ -12,7 +12,8 @@ describe("tournament migration", () => {
       const result = await client.query<{ readonly table_name: string }>(
         `SELECT table_name FROM information_schema.tables
          WHERE table_schema = 'public' AND table_name IN
-         ('tournaments', 'events', 'standings', 'sets', 'import_log')
+         ('tournaments', 'events', 'standings', 'sets', 'import_log',
+          'tournament_import_events', 'tournament_import_standings', 'tournament_import_sets')
          ORDER BY table_name`,
       );
 
@@ -21,6 +22,9 @@ describe("tournament migration", () => {
         "import_log",
         "sets",
         "standings",
+        "tournament_import_events",
+        "tournament_import_sets",
+        "tournament_import_standings",
         "tournaments",
       ]);
 
@@ -46,6 +50,18 @@ describe("tournament migration", () => {
          AND indexname = 'startgg_links_owner_external_unique'`,
       );
       expect(linkIndexes.rows).toHaveLength(1);
+
+      const tournamentColumns = await client.query<{
+        readonly column_name: string;
+        readonly is_nullable: string;
+      }>(
+        `SELECT column_name, is_nullable FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'tournaments'
+           AND column_name = 'active_import_id'`,
+      );
+      expect(tournamentColumns.rows).toEqual([
+        { column_name: "active_import_id", is_nullable: "YES" },
+      ]);
     } finally {
       await client.close();
     }

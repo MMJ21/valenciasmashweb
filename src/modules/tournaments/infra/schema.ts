@@ -3,6 +3,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   timestamp,
   uniqueIndex,
   uuid,
@@ -24,6 +25,7 @@ export const startggTournaments = pgTable(
     state: varchar("state", { length: 16 }).notNull(),
     numAttendees: integer("num_attendees"),
     url: varchar("url", { length: 2048 }).notNull(),
+    activeImportId: uuid("active_import_id"),
     importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [uniqueIndex("tournaments_startgg_id_unique").on(table.startggId)],
@@ -91,3 +93,52 @@ export const startggImportLog = pgTable("import_log", {
   details: jsonb("details").notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const tournamentImportEvents = pgTable(
+  "tournament_import_events",
+  {
+    importId: uuid("import_id")
+      .notNull()
+      .references(() => startggImportLog.id, { onDelete: "cascade" }),
+    startggId: varchar("startgg_id", { length: 64 }).notNull(),
+    name: varchar("name", { length: 255 }).notNull(),
+    videogameId: varchar("videogame_id", { length: 64 }).notNull(),
+    numEntrants: integer("num_entrants"),
+  },
+  (table) => [primaryKey({ columns: [table.importId, table.startggId] })],
+);
+
+export const tournamentImportStandings = pgTable(
+  "tournament_import_standings",
+  {
+    importId: uuid("import_id")
+      .notNull()
+      .references(() => startggImportLog.id, { onDelete: "cascade" }),
+    eventStartggId: varchar("event_startgg_id", { length: 64 }).notNull(),
+    playerId: uuid("player_id")
+      .notNull()
+      .references(() => players.id),
+    placement: integer("placement").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.importId, table.eventStartggId, table.playerId] })],
+);
+
+export const tournamentImportSets = pgTable(
+  "tournament_import_sets",
+  {
+    importId: uuid("import_id")
+      .notNull()
+      .references(() => startggImportLog.id, { onDelete: "cascade" }),
+    startggId: varchar("startgg_id", { length: 64 }).notNull(),
+    eventStartggId: varchar("event_startgg_id", { length: 64 }).notNull(),
+    roundText: varchar("round_text", { length: 255 }),
+    player1Id: uuid("player1_id").references(() => players.id),
+    player2Id: uuid("player2_id").references(() => players.id),
+    winnerId: uuid("winner_id").references(() => players.id),
+    score1: integer("score1"),
+    score2: integer("score2"),
+    isDq: boolean("is_dq").notNull().default(false),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (table) => [primaryKey({ columns: [table.importId, table.startggId] })],
+);

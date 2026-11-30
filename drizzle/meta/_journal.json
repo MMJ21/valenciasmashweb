@@ -71,6 +71,20 @@
       "when": 1795786855986,
       "tag": "0009_rename-startgg-gamertag",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796028071175,
+      "tag": "0010_curious_mikhail_rasputin",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796029544816,
+      "tag": "0011_silly_kronos",
+      "breakpoints": true
     }
   ]
 }

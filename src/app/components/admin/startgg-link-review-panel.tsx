@@ -54,7 +54,13 @@ export function StartggLinkReviewPanel(): React.JSX.Element {
       const response = await fetch("/api/admin/startgg-links", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ linkId, decision }),
+        body: JSON.stringify({
+          linkId,
+          decision,
+          ...(decision === "approve"
+            ? { reviewedSlug: requests.find((request) => request.id === linkId)?.slug }
+            : {}),
+        }),
       });
       const body: unknown = await response.json();
       if (!response.ok) {

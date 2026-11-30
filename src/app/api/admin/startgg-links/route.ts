@@ -9,10 +9,14 @@ import {
 } from "@/modules/players";
 import { getStartggUserBySlug } from "@/modules/tournaments";
 
-const reviewSchema = z.object({
-  linkId: z.string().uuid(),
-  decision: z.enum(["approve", "reject"]),
-});
+const reviewSchema = z.discriminatedUnion("decision", [
+  z.object({ linkId: z.string().uuid(), decision: z.literal("reject") }),
+  z.object({
+    linkId: z.string().uuid(),
+    decision: z.literal("approve"),
+    reviewedSlug: z.string().min(1),
+  }),
+]);
 
 type AdminAccess =
   | { readonly authorized: true; readonly userId: string }
@@ -78,6 +82,12 @@ export async function POST(request: Request): Promise<Response> {
     const pending = await getPendingStartggLink(parsed.data.linkId);
     if (!pending)
       return Response.json({ message: "La solicitud ya no está pendiente." }, { status: 409 });
+    if (pending.slug !== parsed.data.reviewedSlug) {
+      return Response.json(
+        { message: "El perfil cambió desde que cargaste la solicitud. Actualiza la lista." },
+        { status: 409 },
+      );
+    }
     const identity = await getStartggUserBySlug(env.STARTGG_API_TOKEN, pending.slug);
     if (!identity)
       return Response.json(
