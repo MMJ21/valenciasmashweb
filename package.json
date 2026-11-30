@@ -25,6 +25,10 @@
     "db:reset": "tsx scripts/local-db.ts --reset",
     "admin:promote": "tsx scripts/promote-admin.ts",
     "assets:characters": "tsx scripts/prepare-character-icons.ts",
+    "startgg:spike": "tsx scripts/startgg-spike.ts",
+    "startgg:spike:tournament": "tsx scripts/startgg-spike-tournament.ts",
+    "startgg:spike:dq": "tsx scripts/startgg-spike-dq.ts",
+    "startgg:spike:ghosts": "tsx scripts/startgg-spike-ghosts.ts",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy"
   },

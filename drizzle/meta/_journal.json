@@ -36,6 +36,41 @@
       "when": 1795769315054,
       "tag": "0004_flashy_silver_sable",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795780915024,
+      "tag": "0005_demonic_harpoon",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795785250474,
+      "tag": "0006_fluffy_ozymandias",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795785544085,
+      "tag": "0007_heavy_photon",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795786580569,
+      "tag": "0008_sudden_stephen_strange",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795786855986,
+      "tag": "0009_rename-startgg-gamertag",
+      "breakpoints": true
     }
   ]
 }

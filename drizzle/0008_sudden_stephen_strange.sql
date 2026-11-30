@@ -1,0 +1,1 @@
+ALTER TABLE "startgg_links" ADD COLUMN "startgg_name" text;

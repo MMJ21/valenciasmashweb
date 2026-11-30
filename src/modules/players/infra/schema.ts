@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   pgTable,
@@ -34,13 +35,25 @@ export const startggLinks = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
-    startggUserId: varchar("startgg_user_id", { length: 64 }).notNull(),
+    startggUserId: varchar("startgg_user_id", { length: 64 }),
+    startggSlug: text("startgg_slug"),
+    startggGamertag: text("startgg_gamertag"),
     status: varchar("status", { length: 16 }).notNull(),
     verifiedVia: varchar("verified_via", { length: 16 }),
+    reviewedBy: uuid("reviewed_by").references(() => user.id, { onDelete: "set null" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("startgg_links_user_external_unique").on(table.userId, table.startggUserId),
+    uniqueIndex("startgg_links_owner_external_unique")
+      .on(table.startggUserId)
+      .where(
+        sql`${table.status} IN ('verified', 'unlinked') AND ${table.startggUserId} IS NOT NULL`,
+      ),
+    uniqueIndex("startgg_links_pending_slug_unique")
+      .on(table.startggSlug)
+      .where(sql`${table.status} = 'pending' AND ${table.startggSlug} IS NOT NULL`),
   ],
 );
 

@@ -33,6 +33,8 @@ Este directorio registra las decisiones de arquitectura de ValenciaSmash mediant
 | [0017](0017-cd-con-github-actions-y-aprobacion-de-produccion.md) | Despliegue con GitHub Actions y aprobación de producción      | Sustituido           |
 | [0018](0018-coordinar-baja-y-subida-de-avatar-con-reserva.md)    | Coordinar baja y subida de avatar mediante reserva en BD      | Aceptado             |
 | [0019](0019-evitar-despliegue-de-sha-obsoleto.md)                | Evitar despliegues de un SHA obsoleto de `master`             | Aceptado             |
+| [0020](0020-aplicacion-oauth-startgg-por-entorno.md)             | Aplicación OAuth de start.gg por entorno                      | Aceptado             |
+| [0021](0021-state-oauth-en-cookie-http-only.md)                  | Estado OAuth en cookie temporal protegida                     | Aceptado             |
 
 ## Plantilla
 

@@ -1,24 +1,18 @@
-import Image from "next/image";
 import Link from "next/link";
-import { getSeasonPeriod } from "@/lib/season";
-import { CHARACTERS } from "@/modules/players";
-import { CURRENT_RANKING } from "@/modules/ranking";
+import { unstable_cache } from "next/cache";
+import { LandingTournamentSections } from "@/app/components/tournaments/landing-tournament-sections";
+import { getLandingTournamentData } from "@/modules/tournaments";
 
-export const revalidate = 3600;
+export const dynamic = "force-dynamic";
 
-function formatSeasonDate(date: string): string {
-  return new Intl.DateTimeFormat("es-ES", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    timeZone: "Europe/Madrid",
-  })
-    .format(new Date(`${date}T12:00:00Z`))
-    .replaceAll(".", "");
-}
+const getCachedLandingTournamentData = unstable_cache(
+  async () => getLandingTournamentData(),
+  ["landing-tournament-data-v1"],
+  { revalidate: 3600, tags: ["landing-tournaments"] },
+);
 
-export default function HomePage(): React.JSX.Element {
-  const season = getSeasonPeriod(new Date());
+export default async function HomePage(): Promise<React.JSX.Element> {
+  const tournamentData = await getCachedLandingTournamentData();
 
   return (
     <main className="page-container home-page">
@@ -43,93 +37,21 @@ export default function HomePage(): React.JSX.Element {
         </div>
       </section>
 
-      <section aria-labelledby="torneos-title" id="torneos">
-        <div className="section-heading">
-          <div>
-            <span className="section-kicker">En Valencia y online</span>
-            <h2 id="torneos-title">Próximos torneos</h2>
-            <p>La próxima oportunidad para entrar en escena.</p>
-          </div>
-        </div>
-        <div className="empty-card">
-          <p>Pronto encontrarás aquí los próximos torneos de la comunidad.</p>
-        </div>
-      </section>
+      <LandingTournamentSections data={tournamentData} />
 
       <section aria-labelledby="ranking-title" className="ranking-section" id="ranking">
         <div className="ranking-heading">
           <div>
-            <span className="section-kicker">Ranking actual</span>
-            <h2 id="ranking-title">Temporada {season.key}</h2>
+            <span className="section-kicker">Fase 3</span>
+            <h2 id="ranking-title">Ranking semestral</h2>
             <p className="ranking-period">
-              {formatSeasonDate(season.startDate)} <span aria-hidden="true">–</span>{" "}
-              {formatSeasonDate(season.endDate)}{" "}
+              La clasificación basada en torneos importados llegará en la siguiente fase.
             </p>
           </div>
         </div>
-
-        <ol aria-label="Los cinco primeros del ranking actual" className="ranking-list">
-          {CURRENT_RANKING.map((entry) => {
-            const character = CHARACTERS.find(({ id }) => id === entry.characterId);
-            if (character === undefined) {
-              return null;
-            }
-
-            const movement =
-              entry.movement.direction === "up"
-                ? {
-                    label: `Sube ${entry.movement.places} puestos`,
-                    icon: "↑",
-                    count: String(entry.movement.places),
-                    className: "movement-up",
-                  }
-                : entry.movement.direction === "down"
-                  ? {
-                      label: `Baja ${entry.movement.places} puestos`,
-                      icon: "↓",
-                      count: String(entry.movement.places),
-                      className: "movement-down",
-                    }
-                  : {
-                      label: "Sin cambio",
-                      icon: "—",
-                      count: "",
-                      className: "movement-same",
-                    };
-
-            return (
-              <li className="ranking-row" key={entry.position}>
-                <span aria-label={`Puesto ${entry.position}`} className="ranking-position">
-                  {entry.position}
-                </span>
-                <div className="ranking-player">
-                  <h3>{entry.username}</h3>
-                </div>
-                <div className="ranking-character">
-                  <span
-                    aria-label={movement.label}
-                    className={`ranking-movement ${movement.className}`}
-                    title={movement.label}
-                  >
-                    <span aria-hidden="true" className="movement-icon">
-                      {movement.icon}
-                    </span>
-                    {movement.count.length === 0 ? null : (
-                      <span className="movement-count">{movement.count}</span>
-                    )}
-                  </span>
-                  <Image
-                    alt={`Icono de ${character.name}`}
-                    height={76}
-                    src={character.icon}
-                    unoptimized
-                    width={76}
-                  />
-                </div>
-              </li>
-            );
-          })}
-        </ol>
+        <div className="empty-card">
+          <p>El top 5 se mostrará cuando esté disponible el cálculo del ranking.</p>
+        </div>
       </section>
 
       <section aria-labelledby="comunidad-title" className="community-callout" id="comunidad">
@@ -142,6 +64,8 @@ export default function HomePage(): React.JSX.Element {
           Únete a la comunidad <span aria-hidden="true">↗</span>
         </Link>
       </section>
+
+      <div aria-hidden="true" className="brand-rule" />
     </main>
   );
 }

@@ -18,6 +18,27 @@ export {
   updatePlayerProfile,
 } from "./application/profile";
 export type { PlayerProfile, PlayerProfileCharacter } from "./application/profile";
+export { ensureStartggPlayers } from "./application/startgg-players";
+export type { StartggPlayerCandidate } from "./application/startgg-players";
+export {
+  approvePendingStartggLink,
+  getPendingStartggLink,
+  getPendingStartggLinks,
+  getStartggConnection,
+  linkStartggAccount,
+  rejectPendingStartggLink,
+  requestStartggLink,
+  storeStartggGamertag,
+  unlinkStartggAccount,
+} from "./application/startgg-link";
+export type { PendingStartggLink, StartggConnection } from "./application/startgg-link";
+export {
+  createStartggAuthorizationUrl,
+  exchangeStartggAuthorizationCode,
+  STARTGG_IDENTITY_SCOPE,
+} from "./application/startgg-oauth";
+export { startggUserSlugSchema } from "./domain/startgg-link";
+export type { StartggIdentity, StartggUserSlug } from "./domain/startgg-link";
 export { playerProfileInputSchema } from "./domain/profile-input";
 export type { PlayerProfileInput } from "./domain/profile-input";
 export {

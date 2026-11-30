@@ -1,0 +1,2 @@
+DROP INDEX "startgg_links_verified_external_unique";--> statement-breakpoint
+CREATE UNIQUE INDEX "startgg_links_owner_external_unique" ON "startgg_links" USING btree ("startgg_user_id") WHERE "startgg_links"."status" IN ('verified', 'unlinked') AND "startgg_links"."startgg_user_id" IS NOT NULL;
